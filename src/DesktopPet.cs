@@ -215,7 +215,7 @@ namespace OpenPet
             }
         }
         internal static void Sparks(Graphics g,string s,double time,int who) {
-            if(s=="done"||s=="surprised"){
+            if(s=="done"){
                 for(int i=0;i<32;i++){
                     double progress=(time*.53+i*.287)%1;
                     float x=17+(i*83%280)+(float)Math.Sin(time*4+i)*9;

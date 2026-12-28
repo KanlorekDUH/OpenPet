@@ -31,9 +31,22 @@ the executable in its original folder.
   The tray icon still opens the panel when click-through is on.
 
 Astra's poses change at **4 fps** while desktop movement runs independently.
-The artwork uses C# drawing paths, a shared palette, and a fixed star pattern
-on her skirt. Reactions use gestures rather than speech bubbles. The floating
-**Zzz** appears during naps.
+The build embeds the illustrated PNG sheets in `src`. The typing loop keeps
+the screen, hair, shirt and starry skirt pixel-stable between keystrokes.
+Astra reacts with gestures, not speech bubbles. The floating **Zzz** appears
+during naps.
+
+## When Astra reacts
+
+- File edits and writes that last at least 250 ms can bring out the laptop.
+  Reads, searches, shell commands and tests keep Astra thinking. Tool names
+  are classified without inspecting shell commands or file contents.
+- After a stop signal, OpenPet waits 900 ms for work to resume before playing
+  confetti or a completion sound. A cancellation clears the pending reaction.
+  With one pet, another active session prevents a premature celebration.
+  Team mode applies this rule separately to each agent.
+- Free roaming does not trigger coding or completion animations. **Characters**
+  previews are manual and stop when you leave the tab or hide the panel.
 
 ## Connect a coding agent
 

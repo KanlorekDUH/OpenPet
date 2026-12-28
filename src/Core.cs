@@ -88,42 +88,132 @@ namespace OpenPet
         }
     }
 
-    // One session per thread. An unresolved approval on one thread must not be hidden by
-    // an unrelated "done" event. A bounded lifetime covers abrupt agent shutdowns.
+    // A hook is evidence about one session, not a request to paint a frame.
+    // The panel and the desktop read the same settled pose. Interruptions and
+    // permission requests skip the settling delay.
     internal sealed class Activity
     {
-        internal Signal Value;
-        internal double Time, Until, Thanks;
-        internal string Shown(double now){return now<Thanks?"grateful":Value.State;}
+        internal Signal Value, PendingStop;
+        internal double Time, Until, Thanks, Since, FinishAt;
+        internal string Previous="";
+        internal bool EditExpired(double now){return Value.State=="working"&&now-Time>=8;}
+        internal bool Running {
+            get {
+                string s=Value.State;
+                return s=="thinking"||s=="working"||s=="attention"||s=="grateful";
+            }
+        }
+        internal string Shown(double now){
+            if(PendingStop!=null)return Previous;
+            if(now<Thanks)return "grateful";
+            string state=Value.State;
+            if(state=="thinking"||state=="working"){
+                if(now-Since<.25)return Previous;
+                // Old senders cannot report tool_end. Never type indefinitely
+                // just because a single edit was the last thing we heard.
+                if(EditExpired(now))return "thinking";
+            }
+            return state;
+        }
     }
+
     internal sealed class Feed
     {
-        internal readonly Dictionary<string,Activity> Sessions=new Dictionary<string,Activity>();
+        const double FinishDelay=.9;
+        readonly Dictionary<string,Activity> sessions=new Dictionary<string,Activity>();
         public int Turns;
         internal Signal Last;
         public double LastAt;
-        internal void Accept(Signal s,double now) {
-            Last=s; LastAt=now;
+
+        // A single pet represents all agents; in team mode each one has its
+        // own lane. Never replay a superseded celebration when a lane clears.
+        bool BusyElsewhere(Activity current,Signal s,double now,bool team){
+            foreach(var a in sessions.Values)
+                if(a!=current&&a.Until>now&&a.Running&&a.PendingStop==null&&
+                   (!team||a.Value.Agent==s.Agent))return true;
+            return false;
+        }
+        void CancelFinishes(Signal s,double now,bool team){
+            foreach(var a in sessions.Values)
+                if((!team||a.Value.Agent==s.Agent)&&(a.PendingStop!=null||a.Value.State=="done")){
+                    a.PendingStop=null;
+                    a.Until=now;
+                }
+        }
+        internal bool Accept(Signal s,double now,bool team=false) {
             string key=s.Agent+"."+s.Session;
-            Activity old; Sessions.TryGetValue(key,out old);
-            if(s.State=="idle") {if(old==null || old.Value.State!="done" && old.Value.State!="error") Sessions.Remove(key);return;}
-            if(s.State=="done") Turns++;
-            if(old==null && Sessions.Count>=96) {
+            Activity old;
+            if(sessions.TryGetValue(key,out old)&&old.Until<=now){
+                sessions.Remove(key);old=null;
+            }
+            if(s.State=="idle"){
+                if(!sessions.Remove(key))return false;
+                Last=s;LastAt=now;return true;
+            }
+            if(s.State=="done"){
+                // Stray and duplicate Stop messages do not start a new turn.
+                if(old==null||!old.Running||old.PendingStop!=null)return false;
+                if(BusyElsewhere(old,s,now,team)){
+                    sessions.Remove(key);
+                    return false;
+                }
+                string hold=old.Shown(now);
+                old.Previous=hold=="working"||hold=="thinking"?hold:"";
+                old.PendingStop=s;
+                old.FinishAt=now+FinishDelay;
+                old.Until=old.FinishAt+4.4;
+                return true;
+            }
+            if(s.State=="tool_end"){
+                // An out-of-order result is not a new task. A parallel read
+                // finishing must not terminate an edit that's still in progress.
+                if(old==null||!old.Running||old.PendingStop!=null||
+                   (old.Value.State=="working"&&s.Activity!="1"))return false;
+            }
+            // Also handle the original v1 hooks, which call every tool
+            // "working" and supply its type in the last byte of the message.
+            if(s.State=="tool_end"||(s.State=="working"&&s.Activity!="1"))
+                s=new Signal(s.Agent,s.Session,"thinking",s.Activity);
+
+            string previous=old==null?"":old.Shown(now);
+            if(previous!="thinking"&&previous!="working")previous="";
+            bool same=old!=null&&old.PendingStop==null&&old.Value.State==s.State&&!old.EditExpired(now);
+            bool approved=old!=null&&old.PendingStop==null&&old.Value.State=="attention";
+            CancelFinishes(s,now,team);
+            if(old==null&&sessions.Count>=96){
                 string first=null;double age=double.MaxValue;
-                foreach(var pair in Sessions) if(pair.Value.Time<age){age=pair.Value.Time;first=pair.Key;}
-                if(first!=null) Sessions.Remove(first);
+                foreach(var pair in sessions)
+                    if(pair.Value.Time<age){age=pair.Value.Time;first=pair.Key;}
+                if(first!=null)sessions.Remove(first);
             }
             bool back=s.State=="working"||s.State=="thinking";
-            double grace=old!=null && back?(old.Value.State=="attention"?now+1.05:old.Thanks):0;
-            double ttl=s.State=="done"?4.4:s.State=="error"?4.5:s.State=="attention"?1800:back?900:2.5;
-            Sessions[key]=new Activity {Value=s,Time=now,Until=now+ttl,Thanks=grace};
+            double grace=!back||old==null?0:approved?now+1.05:old.Thanks;
+            double ttl=s.State=="error"?4.5:s.State=="attention"?1800:back?900:2.5;
+            sessions[key]=new Activity{Value=s,Time=now,Until=now+ttl,Thanks=grace,
+                Since=same?old.Since:now,Previous=previous};
+            Last=s;LastAt=now;
+            return true;
+        }
+
+        // Commit completion, the counter and the sound on the same UI tick.
+        // An intervening event cancels the pending Stop instead of flashing it.
+        internal bool Advance(double now){
+            bool completed=false;
+            foreach(var a in sessions.Values){
+                if(a.PendingStop==null||now<a.FinishAt)continue;
+                var stop=a.PendingStop;a.PendingStop=null;
+                if(now>=a.Until)continue;
+                a.Value=stop;a.Time=a.Since=a.FinishAt;a.Thanks=0;
+                Last=stop;LastAt=a.Time;Turns++;completed=true;
+            }
+            return completed;
         }
         internal Activity Pick(double now,int agent){
             Activity best=null; int highest=-1;
-            foreach(var a in Sessions.Values) {
-                if(a.Until<=now || (agent>=0 && a.Value.AgentIndex!=agent)) continue;
-                int p=a.Value.State=="attention"?4:a.Value.State=="error"?3:a.Value.State=="done"?2:1;
-                if(p>highest || (p==highest && best.Time<a.Time)) {best=a;highest=p;}
+            foreach(var a in sessions.Values){
+                if(a.Until<=now||(agent>=0&&a.Value.AgentIndex!=agent)||a.Shown(now)=="")continue;
+                int p=a.Value.State=="attention"?4:a.Value.State=="error"?3:a.Value.State=="done"?1:2;
+                if(p>highest||(p==highest&&best.Time<a.Time)){best=a;highest=p;}
             }
             return best;
         }
@@ -145,6 +235,7 @@ namespace OpenPet
         public double DemoUntil;
         internal PanelWindow Panel;
         readonly Control dispatcher;
+        internal bool Interactive {get{return dispatcher!=null;}}
         double previous, nextUpdate, soundAt;
         internal bool Quiet;
         ContextMenuStrip flyout;
@@ -189,13 +280,16 @@ namespace OpenPet
         }
         internal void Receive(Signal s) {
             if(s.State=="open"){if(Hidden)ShowPets(true);Open(0);return;}
-            DemoUntil=0;showcaseIndex=-1;
-            Events.Accept(s,Now);
-            if(Opt.Sound && (s.State=="attention"||s.State=="done"||s.State=="error") && Now>soundAt) {
-                soundAt=Now+1;
-                if(s.State=="attention") SystemSounds.Exclamation.Play();else SystemSounds.Asterisk.Play();
-            }
-            if(Panel!=null && Panel.Visible) Panel.Invalidate();
+            double now=Now;
+            if(!Events.Accept(s,now,Opt.Party))return;
+            CancelDemo();
+            if(s.State=="attention"||s.State=="error")Notify(s.State,now);
+            if(Panel!=null&&Panel.Visible)Panel.Invalidate();
+        }
+        void Notify(string state,double now){
+            if(!Opt.Sound||Quiet||now<=soundAt)return;
+            soundAt=now+1;
+            if(state=="attention")SystemSounds.Exclamation.Play();else SystemSounds.Asterisk.Play();
         }
         internal void Change(bool rearrange) {
             Opt.Save();
@@ -213,6 +307,7 @@ namespace OpenPet
         }
         void Step(object sender,EventArgs args){
             double now=Now,delta=Math.Min(.09,Math.Max(0,now-previous)); previous=now;
+            if(Events.Advance(now))Notify("done",now);
             if(showcaseIndex>=0&&now>=DemoUntil){
                 if(++showcaseIndex>=showcase.Length)showcaseIndex=-1;
                 else { DemoState=showcase[showcaseIndex];DemoUntil=now+(DemoState=="done"?3.7:DemoState=="grateful"?1.5:2.45); }

@@ -41,7 +41,11 @@ namespace OpenPet
             ClientSize=new Size((int)(W*z),(int)(H*z));
             repaint.Tick+=(s,e)=>{if(page==0 && WindowState!=FormWindowState.Minimized) Invalidate();};
             repaint.Interval=59;
-            VisibleChanged+=(s,e)=>{repaint.Enabled=Visible;};
+            VisibleChanged+=(s,e)=>{
+                repaint.Enabled=Visible;
+                if(!Visible&&host!=null)host.CancelDemo();
+            };
+            Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized&&host!=null)host.CancelDemo();};
         }
         protected override void Dispose(bool disposing) {if(disposing)repaint.Dispose();base.Dispose(disposing);}
         protected override void OnFormClosing(FormClosingEventArgs e){
@@ -49,9 +53,12 @@ namespace OpenPet
             base.OnFormClosing(e);
         }
         public void SwitchTab(int n){
+            if(n!=0&&host!=null)host.CancelDemo();
             page=n;key=hover=-1;
-            if(n==1)RefreshAgents();
-            if(n==2)autorun=Options.AutoStart;
+            if(host!=null&&host.Interactive){
+                if(n==1)RefreshAgents();
+                if(n==2)autorun=Options.AutoStart;
+            }
             Invalidate();
         }
         protected override void OnPaintBackground(PaintEventArgs e){}
@@ -134,7 +141,7 @@ namespace OpenPet
             var hero=R(32,97,304,326);
             Palette.Scenery(g,hero,1);
             Outline(hero,Palette.C(0x584d79),17,1);
-            var active=host==null||host.Quiet?null:host.Events.Pick(host.Now,opt.Party?i:-1);
+            var active=host==null||host.Quiet?null:host.Events.Pick(t,opt.Party?i:-1);
             string pose=host!=null&&host.DemoUntil>t?host.DemoState:active!=null?active.Shown(t):"idle";
             if(lastPreview!=pose){lastPreview=pose;startPose=t;}
             Palette.Sprite(g,i,pose,t-startPose,34,104,300,false);

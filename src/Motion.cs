@@ -147,7 +147,6 @@ namespace OpenPet
             } else if(choice<66)Begin("sitting",now,3+random.NextDouble()*5);
             else if(choice<78)Begin("sleeping",now,9+random.NextDouble()*14);
             else if(choice<87){vy=-Side*2.7;vx=(Left?-1:1)*Side*.37;Begin("jumping",now,2);}
-            else if(choice<92)Begin("surprised",now,1.9);
             else Begin("idle",now,3.8+random.NextDouble()*4);
         }
         // Consume time up to each wall, not just the first one. A fast flick

@@ -18,7 +18,7 @@ namespace OpenPet
         internal readonly long Stamp;
         internal static readonly string[] Agents = { "codex", "claude", "antigravity", "deepseek" };
         internal static readonly string[] Titles = { "Codex", "Claude Code", "Antigravity", "DeepSeek Harness" };
-        internal static readonly string[] States = { "idle","thinking","working","attention","grateful","done","error","surprised" };
+        internal static readonly string[] States = { "idle","thinking","working","attention","grateful","done","error","surprised","tool_end" };
         internal static readonly string[] Work = { "Working", "Writing code", "Reading files", "Searching", "Running a command", "Running tests" };
         internal int AgentIndex { get { return Array.IndexOf(Agents,Agent); } }
         internal string Title { get { return AgentIndex < 0 ? "OpenPet" : Titles[AgentIndex]; } }
@@ -58,7 +58,19 @@ namespace OpenPet
         static string Tool(string name) {
             string s=name.ToLowerInvariant();
             if(s.Contains("test")) return "5";
-            if(s.Contains("edit")||s.Contains("write")||s.Contains("patch")||s.Contains("replace")) return "1";
+            // A tool name is not a command line. In particular write_stdin
+            // polls a shell, and neither "credit" nor "dispatch" edits a file.
+            int sep=s.LastIndexOf("__",StringComparison.Ordinal);
+            if(sep>=0)s=s.Substring(sep+2);
+            switch(s){
+                case "edit":case "write":case "multiedit":case "notebookedit":
+                case "apply_patch":case "applypatch":case "patch":case "patch_file":
+                case "edit_file":case "editfile":case "edit_notebook":case "create_file":
+                case "write_file":case "writefile":case "write_to_file":case "write_to_notebook":
+                case "replace":case "str_replace":case "replace_file_content":
+                case "multi_replace_file_content":case "replace_in_file":return "1";
+                case "write_stdin":return "4";
+            }
             if(s.Contains("read")||s.Contains("view")||s.Contains("list")||s.Contains("open_file")) return "2";
             if(s.Contains("search")||s.Contains("fetch")||s.Contains("grep")||s.Contains("find")||s.Contains("browse")) return "3";
             if(s.Contains("exec")||s.Contains("shell")||s.Contains("pwsh")||s.Contains("bash")||s.Contains("command")||s.Contains("terminal")) return "4";
@@ -78,8 +90,9 @@ namespace OpenPet
             var js = new JavaScriptSerializer {MaxJsonLength=4194304, RecursionLimit=70};
             IDictionary<string,object> data = null;
             if(!string.IsNullOrWhiteSpace(json)) {
-                try { data=js.DeserializeObject(json) as IDictionary<string,object>; } catch(Exception) { if(evt=="") return null; }
+                try { data=js.DeserializeObject(json) as IDictionary<string,object>; } catch(Exception) { return null; }
             }
+            if(data==null||data.Count==0)return null;
             if(evt=="") evt=Field(data,"hook_event_name","hookEventName","event");
             string sess=Field(data,"session_id","sessionId","conversationId");
             string name=Field(data,"tool_name","toolName");
@@ -92,7 +105,7 @@ namespace OpenPet
                     var t=name.ToLowerInvariant();
                     state=t=="ask_question"||t=="askuserquestion"||t=="request_user_input"||t=="request_user_input_async"||t=="exitplanmode" ? "attention":"working"; break;
                 case "PostToolUse":
-                    state=(Field(data,"error").Length>0 || (data!=null && data.TryGetValue("tool_response",out call) && IsFailure(call)))?"error":"working";
+                    state=(Field(data,"error").Length>0 || (data!=null && data.TryGetValue("tool_response",out call) && IsFailure(call)))?"error":"tool_end";
                     break;
                 case "Elicitation": case "PermissionRequest": state="attention";break;
                 case "Notification": if (Field(data,"notification_type")!="permission_prompt") return null; state="attention";break;
@@ -102,7 +115,7 @@ namespace OpenPet
                     string reason=Field(data,"terminationReason");
                     if(reason=="USER_CANCELED") state="idle";
                     else if(reason=="ERROR"||Field(data,"error").Length>0) state="error";
-                    else if(data!=null && data.TryGetValue("fullyIdle",out call) && false.Equals(call)) state="working";
+                    else if(data!=null && data.TryGetValue("fullyIdle",out call) && false.Equals(call)) state="thinking";
                     else state="done";
                     break;
                 case "SessionEnd": case "Interrupt": state="idle";break;

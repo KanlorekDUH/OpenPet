@@ -35,7 +35,7 @@ namespace OpenPet {
             Bus.Listen(s=>{latest=s;got.Set();},e=>{err=e;got.Set();});
             Thread.Sleep(120);
             foreach(string a in new[]{"codex","claude"}){
-                foreach(string p in new[]{"UserPromptSubmit thinking","PreToolUse working","PostToolUse working","PermissionRequest attention","Interrupt idle","Stop done","SessionEnd idle"}){
+                foreach(string p in new[]{"UserPromptSubmit thinking","PreToolUse working","PostToolUse tool_end","PermissionRequest attention","Interrupt idle","Stop done","SessionEnd idle"}){
                     var pair=p.Split(' ');
                     CLI("--hook "+a,"{\"hook_event_name\":\""+pair[0]+"\",\"tool_name\":\"Bash\",\"prompt\":\"SECRET\",\"session_id\":\"SECRET\"}",pair[1],"");
                 }
@@ -54,10 +54,12 @@ namespace OpenPet {
         }
         static void Timing(){
             var f=new Feed();var a=Signal.Direct("codex","attention","a","");var b=Signal.Direct("claude","done","b","");
-            f.Accept(a,1);f.Accept(b,2);
-            Assert(f.Pick(2.5,-1).Value==a,"priority");
+            f.Accept(a,1,true);
+            f.Accept(Signal.Direct("claude","thinking","b",""),1.1,true);
+            f.Accept(b,2,true);f.Advance(3);
+            Assert(f.Pick(3,-1).Value==a,"priority");
             Assert(f.Pick(3,1).Value==b,"isolation");
-            f.Accept(Signal.Direct("codex","working","a",""),7);
+            f.Accept(Signal.Direct("codex","working","a","apply_patch"),7,true);
             Assert(f.Pick(7.5,-1).Shown(7.5)=="grateful","thanks");
             Assert(f.Pick(9,-1).Shown(9)=="working","back to work");
             Assert(f.Pick(1808,-1)==null,"timeout");
@@ -314,28 +316,33 @@ namespace OpenPet {
                         }
                     }
                 }
-                pet.DrawAt(1,"working");
-                using(var first=pet.Snapshot()){
-                    var hand=new RectangleF(103,201,71,72);
-                    var eyes=new RectangleF(133,138,55,43);
-                    for(int i=1;i<=16;i++){
-                        pet.DrawAt(1+i*.25,"working");
-                        using(var frame=pet.Snapshot()){
-                            int changed=0,unexpected=0;
-                            for(int y=0;y<n;y++)for(int x=0;x<n;x++){
-                                int row=y+pet.HeaderHeight;
-                                if(frame.GetPixel(x,row).ToArgb()==first.GetPixel(x,row).ToArgb())continue;
-                                changed++;
-                                float u=x*320f/n,v=y*320f/n;
-                                if(!hand.Contains(u,v)&&!eyes.Contains(u,v))unexpected++;
-                            }
-                            Assert(unexpected==0,"stable colors outside hand and blink regions: "+unexpected);
-                            if(i==1)Assert(changed>25,"typing motion");
-                            if(i==16)Assert(changed==0,"exact loop");
+                CheckLoop(pet,"working",1,16,new RectangleF(135,136,54,29),new RectangleF(104,210,72,48));
+                CheckLoop(pet,"idle",6,24,new RectangleF(136,53,48,25),RectangleF.Empty);
+            }
+        }
+        static void CheckLoop(DesktopPet pet,string state,double start,int length,RectangleF eyes,RectangleF hand){
+            int n=pet.PixelSide, moving=0;
+            pet.DrawAt(start,state);
+            using(var first=pet.Snapshot()){
+                for(int i=1;i<=length;i++){
+                    pet.DrawAt(start+i*.25,state);
+                    using(var frame=pet.Snapshot()){
+                        int changed=0,unexpected=0;
+                        for(int y=0;y<n;y++)for(int x=0;x<n;x++){
+                            int row=y+pet.HeaderHeight;
+                            if(frame.GetPixel(x,row).ToArgb()==first.GetPixel(x,row).ToArgb())continue;
+                            changed++;
+                            float u=x*320f/n,v=y*320f/n;
+                            if(!hand.Contains(u,v)&&!eyes.Contains(u,v))unexpected++;
                         }
+                        Assert(unexpected==0,state+" stable colors outside action regions: "+unexpected);
+                        if(state=="working"&&i==1)Assert(changed>25,"typing motion");
+                        if(changed>0)moving++;
+                        if(i==length)Assert(changed==0,state+" exact loop");
                     }
                 }
             }
+            Assert(moving>=2,state+" visible movement");
         }
         static void ThrowSpeeds(){
             var zone=new Rectangle(0,0,20000,10000);
@@ -425,7 +432,7 @@ namespace OpenPet {
                 executable=Path.GetFullPath(args[0]); string dir=Path.GetFullPath(args[1]);
                 if(!File.Exists(executable)||Directory.Exists(dir))throw new Exception("Expected existing EXE and new folder");
                 Directory.CreateDirectory(dir);
-                Timing(); Files(dir);Assets(dir); Pipes(); Layers(); Movement(); SilentCarry(); Artwork(); LandingDust(); ThrowSpeeds(); FastCollisions();
+                Timing(); QuietEvents.Check(Assert); Files(dir);Assets(dir); Pipes(); Layers(); QuietMotion.Check(Assert); Movement(); SilentCarry(); Artwork(); LandingDust(); ThrowSpeeds(); FastCollisions();
                 Console.WriteLine("PASS: "+tests+" assertions");
                 return 0;
             }catch(Exception e){Console.WriteLine(e);return 1;}
