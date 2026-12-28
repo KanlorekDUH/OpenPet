@@ -2,7 +2,6 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Drawing.Drawing2D;
-using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using System.ComponentModel;
 using System.Windows.Forms;
@@ -34,7 +33,7 @@ namespace OpenPet
             bmp=new Bitmap(width,height,width*4,PixelFormat.Format32bppPArgb,mem);
             G=Graphics.FromImage(bmp); size=bmp.Size;
             sample=new int[width*height];
-            G.SmoothingMode=SmoothingMode.AntiAlias;G.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
+            G.SmoothingMode=SmoothingMode.AntiAlias;
         }
         internal int LastError;
         internal Bitmap Snapshot(){G.Flush();return (Bitmap)bmp.Clone();}
@@ -88,8 +87,6 @@ namespace OpenPet
         public int Period=32;
         internal readonly Motion Body;
         readonly Glass screen;
-        readonly Font bubble;
-        readonly double scale;
         Activity focus;
         Rectangle zone{get{return Body.Zone;}}
         double x{get{return Body.X;}}
@@ -110,10 +107,10 @@ namespace OpenPet
             FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;
             StartPosition=FormStartPosition.Manual;
             AutoScaleMode=AutoScaleMode.None;
+            double scale;
             using(var g=Graphics.FromHwnd(IntPtr.Zero))scale=Math.Min(2,Math.Max(1,g.DpiX/96.0));
             side=(int)Math.Round(host.Opt.Size*scale);
-            w=Math.Max(side,(int)(316*scale));gap=(int)(54*scale);h=side+gap;
-            bubble=new Font("Segoe UI", (float)(12.5*scale), FontStyle.Bold,GraphicsUnit.Pixel);
+            w=side;gap=2;h=side+gap;
             screen=new Glass(w,h);
             double pos=assigned<0?host.Opt.Home:(assigned+.5)/PetArt.Names.Length;
             Body=new Motion(side,WorkingArea(),pos,host.Now,Environment.TickCount^who*33019);
@@ -124,7 +121,6 @@ namespace OpenPet
             Screen[] screens=Screen.AllScreens;
             return screens[Math.Max(0,Math.Min(screens.Length-1,host.Opt.Monitor))].WorkingArea;
         }
-        static double Clamp(double x,double min,double max){return Motion.Clamp(x,min,max);}
         public void Apply(){
             TopMost=host.Opt.Top;
             if(ignore!=host.Opt.Through){ignore=host.Opt.Through;if(IsHandleCreated) RecreateHandle();}
@@ -137,10 +133,10 @@ namespace OpenPet
         protected override void OnPaintBackground(PaintEventArgs e){}
         protected override void OnPaint(PaintEventArgs e){}
         protected override void Dispose(bool disposing){
-            if(disposing) { if(screen!=null)screen.Dispose();if(bubble!=null)bubble.Dispose(); }
+            if(disposing&&screen!=null)screen.Dispose();
             base.Dispose(disposing);
         }
-        internal void Frame(double now,double dt,string state,string label,Activity active) {
+        internal void Frame(double now,double dt,string state,Activity active) {
             focus=active;
             if(held) {
                 if((Control.MouseButtons&MouseButtons.Left)==0)Drop(Capture&&Body.Dragging);
@@ -151,10 +147,10 @@ namespace OpenPet
                 if(Astra.Carried(art)&&String.IsNullOrEmpty(state))Body.EndPickupPreview(now,PreviewLift);
                 Body.Tick(now,dt,state,host.Opt.Move);
             }
-            DrawAt(now,state,label);
+            DrawAt(now,state);
             screen.Present(Handle,Origin.X,Origin.Y);
         }
-        internal void DrawAt(double now,string state,string label){
+        internal void DrawAt(double now,string state){
             bool drag=Body.Dragging;
             bool moving=drag||Body.Attached||Body.Airborne||Body.Recovering;
             bool reacting=!moving&&!String.IsNullOrEmpty(state);
@@ -199,29 +195,6 @@ namespace OpenPet
             }
             Sparks(g,art,t,who);
             g.ResetTransform();
-            if(host.Opt.Bubbles&&py>=zone.Top-6&&!moving&&!Astra.Carried(art)){
-                if(reacting) Bubble(g,label,art);
-                else if(Assigned>=0)Bubble(g,Signal.Titles[Assigned],art);
-            }
-        }
-        void Bubble(Graphics g,string label,string state){
-            float bw=Math.Min(w-8,g.MeasureString(label,bubble).Width+(int)(32*scale));
-            float height=(float)(29*scale),left=(w-bw)/2f,top=gap-height-(float)(7*scale);
-            if(state=="working"&&PetArt.Slots[who]==null)top+=side*.199f;
-            float dx=(float)Clamp(x,zone.Left+bw/2+4,zone.Right-bw/2-4)-(float)x;
-            left=(float)Clamp(left+dx,4,w-bw-4);
-            var r=new RectangleF(left,top,bw,height);
-            var tag=state=="attention"?Palette.Gold:state=="error"?Palette.Peach:Palette.Mint;
-            using (var b=new SolidBrush(Color.FromArgb(245,25,26,40)))using(var p=new Pen(Color.FromArgb(178,tag),(float)scale))
-            using (var path=Palette.Round(r,height/2)){
-                g.FillPath(b,path);g.DrawPath(p,path);
-                float mid=left+bw/2f;
-                g.FillPolygon(b,new[]{new PointF(mid-6,top+height-2),new PointF(mid+6,top+height-2),new PointF(mid,top+height+6)});
-                using(var ink=new SolidBrush(tag))g.FillEllipse(ink,left+(float)(9*scale),top+height*.4f,height*.2f,height*.2f);
-                r.X+=(float)(6*scale);
-                using(var f=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap,Trimming=StringTrimming.EllipsisCharacter})
-                    g.DrawString(label,bubble,Brushes.White,r,f);
-            }
         }
         void LandingDust(Graphics g,float at,float floor,float age,float impact){
             // Small, slightly mismatched arcs in screen space: the dust stays where she landed.
@@ -252,16 +225,17 @@ namespace OpenPet
                     using(var pen=new Pen(Color.FromArgb((int)(255*(1-progress*.78)),Palette.Accents[(i+who)%4]),5))
                         g.DrawLine(pen,x,yy,x+dir*6,yy+(float)Math.Cos(i+time*5)*8);
                 }
-            } else if(s=="thinking") {
-                for(int i=0;i<3;i++){
-                    float a=8+(float)Math.Sin(time*5-i*1.32)*3;
-                    using(var b=new SolidBrush(Palette.Mint))g.FillEllipse(b,232+i*17-a/2,36-i*4-a/2,a,a);
-                }
             } else if(s=="attention"||s=="attention_urgent"||s=="error") {
                 float y=35+(float)Math.Sin(time*7)*4;
-                using(var b=new SolidBrush(s=="error"?Palette.Peach:Palette.Gold)) {
-                    g.FillEllipse(b,244,y-22,44,44);
-                    using(var p=new Pen(Palette.Bg,5)){p.StartCap=p.EndCap=LineCap.Round;g.DrawLine(p,266,y-10,266,y+1);g.DrawLine(p,266,y+9,266,y+9.5f);}
+                var color=s=="error"?Palette.Peach:Palette.Gold;
+                using(var p=new Pen(color,7)){
+                    p.StartCap=p.EndCap=LineCap.Round;
+                    g.DrawLine(p,252,y-14,249,y+2);
+                    Palette.Dot(g,color,247,y+13,3.8f);
+                    if(s=="attention_urgent"){
+                        g.DrawLine(p,271,y-14,266,y+2);
+                        Palette.Dot(g,color,263,y+13,3.8f);
+                    }
                 }
             } else if(s=="sleeping") {
                 for(int i=0;i<3;i++){

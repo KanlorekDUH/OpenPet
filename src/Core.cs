@@ -29,15 +29,16 @@ namespace OpenPet
                             var v=p.MainModule.FileVersionInfo;
                             if(new Version(v.FileMajorPart,v.FileMinorPart,v.FileBuildPart,v.FilePrivatePart)<current)older=true;
                         }catch{}
-                        if(older)MessageBox.Show("Działa jeszcze starsza wersja OpenPet. Kliknij prawym przyciskiem jej ikonę w zasobniku, wybierz „Zakończ OpenPet” i uruchom nową wersję ponownie.","OpenPet "+Application.ProductVersion);
+                        if(older)MessageBox.Show("An older version of OpenPet is running. Right-click its tray icon, exit OpenPet, then start this version again.","OpenPet "+Application.ProductVersion);
                         else Bus.Send("open");
                     }
                     return 0;
                 }
+                Thread.CurrentThread.CurrentUICulture=System.Globalization.CultureInfo.GetCultureInfo("en-US");
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 try { using (var host=new Host(args.Length==0)) Application.Run(host); }
-                catch(Exception e) { MessageBox.Show("Nie udało się uruchomić OpenPet.\n"+e.Message,"OpenPet",MessageBoxButtons.OK,MessageBoxIcon.Error); return 1;}
+                catch(Exception e) { MessageBox.Show("OpenPet could not start.\n"+e.Message,"OpenPet",MessageBoxButtons.OK,MessageBoxIcon.Error); return 1;}
                 finally { singleton.ReleaseMutex(); }
             }
             return 0;
@@ -48,7 +49,7 @@ namespace OpenPet
     {
         public int Character=0, Size=184, Monitor=0;
         public string[] Packs=new string[4];
-        public bool Party=false, Move=true, Bubbles=true, Sound=false, Through=false, Top=true, Eco=false;
+        public bool Party=false, Move=true, Sound=false, Through=false, Top=true, Eco=false;
         public double Home=0.82;
         public static string PathName {
             get {return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OpenPet","preferences.json");}
@@ -72,7 +73,7 @@ namespace OpenPet
                 string tmp=PathName+".tmp";
                 File.WriteAllText(tmp,new JavaScriptSerializer().Serialize(this));
                 if(File.Exists(PathName)) File.Replace(tmp,PathName,null); else File.Move(tmp,PathName);
-            } catch(Exception e) {MessageBox.Show("Nie zapisano ustawień:\n"+e.Message,"OpenPet");}
+            } catch(Exception e) {MessageBox.Show("Could not save your settings:\n"+e.Message,"OpenPet");}
         }
         public static bool AutoStart {
             get {
@@ -152,7 +153,7 @@ namespace OpenPet
             Opt=Options.Load();PetArt.Load(Opt);
             dispatcher=new Control();var h=dispatcher.Handle;
             Logo=Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
-            tray=new NotifyIcon{Icon=Logo,Visible=true,Text="OpenPet  •  Prawy przycisk: menu"};
+            tray=new NotifyIcon{Icon=Logo,Visible=true,Text="OpenPet  •  Right-click for options"};
             tray.MouseClick+=(s,e)=>{ if(e.Button==MouseButtons.Left) Open(0);else if(e.Button==MouseButtons.Right) Menu();};
             Bus.Listen(s=>Post(delegate{Receive(s);}),error=>Post(delegate{PipeError=error; if(Panel!=null)Panel.Invalidate();}));
             ResetPets();
@@ -221,9 +222,8 @@ namespace OpenPet
                 foreach(var p in pets) {
                     Activity a=Quiet?null:Events.Pick(now,p.Assigned);
                     string state=now<DemoUntil?DemoState:a==null?"":a.Shown(now);
-                    string label=now<DemoUntil?"Próba  ·  "+Words.ForState(state):a==null?"":a.Value.Title+"  ·  "+(state=="grateful"?"Dzięki!":a.Value.Caption);
-                    if(a!=null && now>=DemoUntil && state=="attention" && now-a.Time>30) {label=a.Value.Title+"  ·  Nadal czekam!";state="attention_urgent";}
-                    p.Frame(now,delta,state,label,a);
+                    if(a!=null && now>=DemoUntil && state=="attention" && now-a.Time>30) state="attention_urgent";
+                    p.Frame(now,delta,state,a);
                     period=Math.Min(period,p.Period);
                 }
             }
@@ -232,8 +232,7 @@ namespace OpenPet
             if(clock.Interval!=period)clock.Interval=period;
             if(now>=nextUpdate) {
                 nextUpdate=now+1;
-                var a=Events.Pick(now,-1);
-                tray.Text="OpenPet  ·  "+(Hidden?"Ukryty":Quiet?"Przerwa":a==null?"Czuwam":a.Value.Title+"  ·  "+a.Value.Caption);
+                tray.Text=Hidden?"OpenPet  ·  Hidden":Quiet?"OpenPet  ·  Paused":"OpenPet";
                 if(Panel!=null && Panel.Visible) Panel.Invalidate();
             }
         }
@@ -243,19 +242,19 @@ namespace OpenPet
             if(flyout!=null) flyout.Dispose();
             var m=flyout=new ContextMenuStrip {Font=new Font("Segoe UI",10f),ShowImageMargin=false, ShowCheckMargin=true};
             Action<string,Action,bool> item=(s,a,check)=>m.Items.Add(new ToolStripMenuItem(s,null,(o,e)=>a()){Checked=check});
-            item("OpenPet   ·   Panel",()=>Open(0),false);
-            item("Połącz agentów…",()=>Open(1),false);
+            item("Open panel",()=>Open(0),false);
+            item("Connect agents…",()=>Open(1),false);
             m.Items.Add(new ToolStripSeparator());
             for(int i=0;i<PetArt.Names.Length;i++){int n=i;item(Signal.Titles[n]+"   ·   "+PetArt.Names[n].Replace("&","&&"),()=>Choose(n),!Opt.Party && n==Opt.Character);}
-            item("Cała ekipa",()=>{Opt.Party=!Opt.Party;Change(true);ShowPets(true);},Opt.Party);
+            item("Team mode",()=>{Opt.Party=!Opt.Party;Change(true);ShowPets(true);},Opt.Party);
             m.Items.Add(new ToolStripSeparator());
-            item("Spacery",()=>{Opt.Move=!Opt.Move;Change(false);},Opt.Move);
-            item("Wspinaczka i sufit",Trip,false);
-            item("Klikaj przez maskotkę",()=>{Opt.Through=!Opt.Through;Change(false);},Opt.Through);
-            item("Wstrzymaj reakcje",()=>Quiet=!Quiet,Quiet);
-            item(Hidden?"Pokaż maskotkę":"Ukryj maskotkę",()=>ShowPets(Hidden),false);
-            item("Przywołaj tutaj",()=>{Opt.Monitor=Array.IndexOf(Screen.AllScreens,Screen.FromPoint(Cursor.Position));Opt.Home=.75;Change(true);ShowPets(true);},false);
-            m.Items.Add(new ToolStripSeparator());item("Zakończ OpenPet",()=>ExitThread(),false);
+            item("Roam and climb",()=>{Opt.Move=!Opt.Move;Change(false);},Opt.Move);
+            item("Climb and hang",Trip,false);
+            item("Click through pets",()=>{Opt.Through=!Opt.Through;Change(false);},Opt.Through);
+            item("Pause reactions",()=>Quiet=!Quiet,Quiet);
+            item(Hidden?"Show pets":"Hide pets",()=>ShowPets(Hidden),false);
+            item("Bring pets here",()=>{Opt.Monitor=Array.IndexOf(Screen.AllScreens,Screen.FromPoint(Cursor.Position));Opt.Home=.75;Change(true);ShowPets(true);},false);
+            m.Items.Add(new ToolStripSeparator());item("Exit OpenPet",()=>ExitThread(),false);
             m.Show(Cursor.Position);
         }
 
@@ -284,23 +283,6 @@ namespace OpenPet
             foreach(var p in pets) p.Dispose();
             PetArt.Free();Astra.Close();dispatcher.Dispose();
             base.ExitThreadCore();
-        }
-    }
-    internal static class Words {
-        public static string ForState(string s) {
-            switch(s){
-                case "working":return "Piszę kod…";
-                case "walking":return "Spacer";
-                case "dragged":case "drag_left":case "drag_right":return "";
-                case "thinking":return "Myślę…";
-                case "attention":return "Potrzebuję Cię!";
-                case "grateful":return "Dziękuję!";
-                case "error":return "Ups…";
-                case "done":return "Gotowe!";
-                case "sleeping":return "Dobranoc…";
-                case "surprised":return "Niespodzianka!";
-                default:return "Cześć!";
-            }
         }
     }
 }

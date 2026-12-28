@@ -8,7 +8,7 @@ if not exist "%CSC%" (
   exit /b 1
 )
 if not exist "build" mkdir "build"
-set "FLAGS=/nologo /optimize+ /codepage:65001 /warn:4 /platform:anycpu /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /win32manifest:src\app.manifest /resource:src\Astra.png,Astra.png /resource:src\AstraMotion.png,AstraMotion.png /resource:src\AstraGrip.png,AstraGrip.png /resource:src\AstraKeys.png,AstraKeys.png /resource:src\AstraIdle.png,AstraIdle.png /resource:src\AstraCheer.png,AstraCheer.png /resource:src\AstraWalk.png,AstraWalk.png /resource:src\AstraWall.png,AstraWall.png /resource:src\AstraCarry.png,AstraCarry.png /resource:src\AstraLand.png,AstraLand.png"
+set "FLAGS=/nologo /optimize+ /codepage:65001 /warn:4 /platform:anycpu /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /win32manifest:src\app.manifest"
 "%CSC%" %FLAGS% /target:winexe /win32icon:src\OpenPet.ico /main:OpenPet.Start /out:build\OpenPet.exe src\*.cs
 if errorlevel 1 exit /b 1
 echo Built build\OpenPet.exe

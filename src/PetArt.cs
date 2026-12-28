@@ -67,25 +67,25 @@ namespace OpenPet
         }
         internal void DisposeImages(){foreach(var image in images.Values)image.Dispose();images.Clear();}
         public void Dispose(){DisposeImages();poses.Clear();clips.Clear();}
-        static Exception Bad(string note){return new InvalidDataException("Nie można wczytać paczki. "+note);}
+        static Exception Bad(string note){return new InvalidDataException("Could not load the pack. "+note);}
         static object Get(Map m,string key){object o;return m!=null&&m.TryGetValue(key,out o)?o:null;}
         static string Str(Map m,string key,string def){return Get(m,key) as string??def;}
         static bool Yes(Map m,string key){return true.Equals(Get(m,key));}
         static string[] List(Map m,string key){
             var array=Get(m,key) as object[];if(array==null)return new string[0];
-            if(array.Length>32)throw Bad("Zbyt wiele efektów.");
+            if(array.Length>32)throw Bad("Too many effects.");
             return Array.ConvertAll(array,x=>x as string??"");
         }
         static int Num(object o,int def,int min,int max) {
             if(o==null)return def;
-            if(!(o is int)|| (int)o<min ||(int)o>max)throw Bad("Liczba poza zakresem: "+min+"–"+max+".");
+            if(!(o is int)|| (int)o<min ||(int)o>max)throw Bad("Value out of range: "+min+"–"+max+".");
             return (int)o;
         }
         static void Local(string file){
-            if(!Regex.IsMatch(file,@"^[A-Za-z]:[\\/]")||file.IndexOf(':',2)>=0) throw Bad("Wybierz plik na dysku lokalnym.");
-            if(new DriveInfo(Path.GetPathRoot(file)).DriveType==DriveType.Network)throw Bad("Użyj lokalnej kopii.");
-            if(!File.Exists(file))throw Bad("Brak pliku: "+Path.GetFileName(file));
-            if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw Bad("Dowiązania są niedozwolone.");
+            if(!Regex.IsMatch(file,@"^[A-Za-z]:[\\/]")||file.IndexOf(':',2)>=0) throw Bad("Choose a file on a local drive.");
+            if(new DriveInfo(Path.GetPathRoot(file)).DriveType==DriveType.Network)throw Bad("Use a local copy.");
+            if(!File.Exists(file))throw Bad("File not found: "+Path.GetFileName(file));
+            if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw Bad("File and folder links are not allowed.");
         }
         void Open(string file){
             Local(file);
@@ -98,27 +98,27 @@ namespace OpenPet
                 clips.Add("idle",Simple(pose));
                 return;
             }
-            if(!file.EndsWith(".json",StringComparison.OrdinalIgnoreCase)||new FileInfo(file).Length>1048576)throw Bad("Wybierz PNG lub manifest JSON do 1 MiB.");
+            if(!file.EndsWith(".json",StringComparison.OrdinalIgnoreCase)||new FileInfo(file).Length>1048576)throw Bad("Choose a PNG or a JSON manifest up to 1 MiB.");
             string root=Path.GetDirectoryName(file)+Path.DirectorySeparatorChar;
             var obj=new JavaScriptSerializer {MaxJsonLength=1048576,RecursionLimit=48}.DeserializeObject(File.ReadAllText(file,Encoding.UTF8)) as Map;
             string format=Str(obj,"format","");
-            if(format!="thatpet-pack/1" && format!="openpet-pack/1")throw Bad("Nieznany format manifestu.");
+            if(format!="thatpet-pack/1" && format!="openpet-pack/1")throw Bad("Unknown manifest format.");
             var pictures=Get(obj,"poses") as Map;var animations=Get(obj,"animations") as Map;
-            if(pictures==null||pictures.Count<1||pictures.Count>192 || animations==null || !animations.ContainsKey("idle") || animations.Count>160)throw Bad("Wymagane są pozy i animacja idle.");
+            if(pictures==null||pictures.Count<1||pictures.Count>192 || animations==null || !animations.ContainsKey("idle") || animations.Count>160)throw Bad("The pack must include poses and an idle animation.");
             var title=Str(obj,"name",Str(obj,"id",Name)).Trim();
             if(title.Length>0)Name=Regex.Replace(title,@"[\p{C}\r\n]"," ").Substring(0,Math.Min(64,title.Length));
-            canvas=Num(Get(obj,"canvas"),0,16,4096); if(canvas==0)throw Bad("Brak pola canvas.");
+            canvas=Num(Get(obj,"canvas"),0,16,4096); if(canvas==0)throw Bad("Missing canvas field.");
             floor=Convert.ToSingle(Get(obj,"floor")??.965);
-            if(!(floor>.5f&&floor<=1f))throw Bad("Nieprawidłowa linia podłoża.");
+            if(!(floor>.5f&&floor<=1f))throw Bad("Invalid floor position.");
             foreach(var pair in pictures) {
                 var info=pair.Value as Map;
                 string path=Str(info,"file","").Replace('/','\\');
-                if(path.Length==0 || path.Contains(":")||Path.IsPathRooted(path)||!path.EndsWith(".png",StringComparison.OrdinalIgnoreCase))throw Bad("Poza musi wskazywać PNG wewnątrz folderu.");
+                if(path.Length==0 || path.Contains(":")||Path.IsPathRooted(path)||!path.EndsWith(".png",StringComparison.OrdinalIgnoreCase))throw Bad("Each pose must reference a PNG inside the pack folder.");
                 string full=Path.GetFullPath(Path.Combine(root,path));
-                if(!full.StartsWith(root,StringComparison.OrdinalIgnoreCase))throw Bad("Grafika poza katalogiem paczki.");
+                if(!full.StartsWith(root,StringComparison.OrdinalIgnoreCase))throw Bad("The image is outside the pack folder.");
                 var dir=new DirectoryInfo(Path.GetDirectoryName(full));
                 while(dir!=null && dir.FullName.Length>=root.Length-1){
-                    if((dir.Attributes&FileAttributes.ReparsePoint)!=0)throw Bad("Dowiązania są niedozwolone.");
+                    if((dir.Attributes&FileAttributes.ReparsePoint)!=0)throw Bad("File and folder links are not allowed.");
                     dir=dir.Parent;
                 }
                 var pose=new Pose {Picture=Picture(full),Anchor=Str(info,"anchor","feet"),Mirror=Yes(info,"mirror")};
@@ -128,19 +128,19 @@ namespace OpenPet
                 if(a.Key.StartsWith("_"))continue;
                 Map desc=a.Value as Map;
                 var arr=Get(desc,"frames") as object[];
-                if(arr==null||arr.Length<1||arr.Length>512)throw Bad("Nieprawidłowe klatki: "+a.Key);
+                if(arr==null||arr.Length<1||arr.Length>512)throw Bad("Invalid frames: "+a.Key);
                 var c=new Clip{ Loop=Yes(desc,"loop"),Next=Str(desc,"next","idle"),Mirror=Yes(desc,"mirror_on_right_wall"),
                     Repeat=Num(Get(desc,"repeat"),1,1,10000),Fade=Num(Get(desc,"xfade"),0,0,60000),Fx=List(desc,"fx"),Particles=List(desc,"particles")};
                 foreach(object item in arr) {
                     var row=item as object[];Pose frame;
-                    if(row==null||row.Length!=2||!(row[0] is string)||!poses.TryGetValue((string)row[0],out frame)||row[1]==null)throw Bad("Brak pozy w "+a.Key);
+                    if(row==null||row.Length!=2||!(row[0] is string)||!poses.TryGetValue((string)row[0],out frame)||row[1]==null)throw Bad("Missing pose in "+a.Key);
                     int ms=Num(row[1],0,1,3600000);
                     c.Images.Add(frame);c.Times.Add(ms);c.Total+=ms;
                 }
                 if(Yes(desc,"hold"))c.Start=dice.Next(c.Images.Count);
                 clips.Add(a.Key,c);
             }
-            foreach(Clip c in clips.Values)if(!c.Loop&&!clips.ContainsKey(c.Next))throw Bad("Nieznana animacja next: "+c.Next);
+            foreach(Clip c in clips.Values)if(!c.Loop&&!clips.ContainsKey(c.Next))throw Bad("Unknown next animation: "+c.Next);
         }
         static Clip Simple(Pose p){var c=new Clip{Loop=true,Repeat=1,Total=1000};c.Times.Add(1000);c.Images.Add(p);return c;}
         Bitmap Picture(string file){
@@ -148,18 +148,18 @@ namespace OpenPet
             if(images.TryGetValue(file,out value))return value;
             Local(file);
             using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
-                if(stream.Length>16777216)throw Bad("Maksymalny rozmiar PNG to 16 MiB.");
+                if(stream.Length>16777216)throw Bad("PNG files must not exceed 16 MiB.");
                 byte[] h=new byte[24];
-                if(stream.Read(h,0,24)!=24 || BitConverter.ToUInt64(h,0)!=0x0a1a0a0d474e5089UL || Encoding.ASCII.GetString(h,12,4)!="IHDR")throw Bad("Plik nie jest PNG.");
+                if(stream.Read(h,0,24)!=24 || BitConverter.ToUInt64(h,0)!=0x0a1a0a0d474e5089UL || Encoding.ASCII.GetString(h,12,4)!="IHDR")throw Bad("The file is not a PNG.");
                 int w=System.Net.IPAddress.NetworkToHostOrder(BitConverter.ToInt32(h,16));
                 int height=System.Net.IPAddress.NetworkToHostOrder(BitConverter.ToInt32(h,20));
-                if(w<1||height<1||w>4096||height>4096 || (canvas>0&&(w!=canvas||height!=canvas))) throw Bad("Nieprawidłowy rozmiar grafiki: "+Path.GetFileName(file));
+                if(w<1||height<1||w>4096||height>4096 || (canvas>0&&(w!=canvas||height!=canvas))) throw Bad("Invalid image dimensions: "+Path.GetFileName(file));
                 stream.Position=0;
                 int edge=Math.Min(512,Math.Max(w,height));
                 cost+=(long)edge*edge*4;
-                if(cost>72*1024*1024)throw Bad("Limit pamięci paczki: 72 MiB.");
+                if(cost>72*1024*1024)throw Bad("The pack exceeds the 72 MiB memory limit.");
                 using(var img=Image.FromStream(stream,false,true)) {
-                    if(img.Width!=w||img.Height!=height)throw Bad("Niespójny rozmiar obrazu.");
+                    if(img.Width!=w||img.Height!=height)throw Bad("Image dimensions do not match.");
                     value=new Bitmap(edge,edge,PixelFormat.Format32bppPArgb);
                     images.Add(file,value);
                     using(var g=Graphics.FromImage(value)){

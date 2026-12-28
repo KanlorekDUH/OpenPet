@@ -24,14 +24,14 @@ namespace OpenPet
 
         public static string ConfigPath(string agent)
         {
-            if (agent != "codex" && agent != "claude") throw new ArgumentException("Nieznany agent.");
+            if (agent != "codex" && agent != "claude") throw new ArgumentException("Unknown agent.");
             bool codex = agent == "codex";
             string home = Environment.GetEnvironmentVariable(codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR");
             if (String.IsNullOrWhiteSpace(home))
                 home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                                     codex ? ".codex" : ".claude");
             if (!Regex.IsMatch(home, @"^[A-Za-z]:[\\/]"))
-                throw new IOException("Ustaw bezwzględną, lokalną ścieżkę konfiguracji agenta.");
+                throw new IOException("Set an absolute local path for the agent configuration.");
             return Path.Combine(Path.GetFullPath(home), codex ? "hooks.json" : "settings.json");
         }
 
@@ -81,10 +81,10 @@ namespace OpenPet
         {
             try {
                 int count = Inspect(agent);
-                if (count == 0) return "Brak integracji";
-                if (count != (agent == "codex" ? Codex : Claude).Length) return "Częściowa konfiguracja";
-                return agent == "codex" ? "Dodano · sprawdź /hooks" : "Dodano · nowa sesja";
-            } catch { return "Sprawdź plik konfiguracji"; }
+                if (count == 0) return "Not connected";
+                if (count != (agent == "codex" ? Codex : Claude).Length) return "Partially configured";
+                return agent == "codex" ? "Configured · review /hooks" : "Configured · start a new session";
+            } catch { return "Check the configuration file"; }
         }
         public static string Connect(string agent, string exePath) { return Change(agent, exePath, true); }
         public static string Disconnect(string agent, string exePath) { return Change(agent, exePath, false); }
@@ -94,19 +94,19 @@ namespace OpenPet
             original = null;
             string dir = Path.GetDirectoryName(target);
             if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Katalog konfiguracji jest dowiązaniem. Zmień ustawienia ręcznie.");
+                throw new IOException("The configuration folder is a link. Update the settings manually.");
             if (!File.Exists(target)) return Json.Parse("{}");
             if ((File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Plik konfiguracji jest dowiązaniem. Zmień ustawienia ręcznie.");
+                throw new IOException("The configuration file is a link. Update the settings manually.");
             if (new FileInfo(target).Length > 4 * 1024 * 1024)
-                throw new IOException("Plik konfiguracji przekracza 4 MB.");
+                throw new IOException("The configuration file exceeds 4 MB.");
             original = File.ReadAllBytes(target);
             string text = Utf8.GetString(original);
             Json root = Json.Parse(text.TrimStart('\uFEFF'));
-            if (root.Kind != '{') throw new InvalidDataException("Konfiguracja musi być obiektem JSON.");
+            if (root.Kind != '{') throw new InvalidDataException("The configuration must be a JSON object.");
             Json hooks = root.Get("hooks");
             if (hooks != null && hooks.Kind != '{')
-                throw new InvalidDataException("Sekcja hooks nie jest obiektem JSON.");
+                throw new InvalidDataException("The hooks section must be a JSON object.");
             return root;
         }
 
@@ -133,18 +133,18 @@ namespace OpenPet
             string exe = Path.GetFullPath(exePath);
             if (connect && (!File.Exists(exe) || !Regex.IsMatch(exe, @"^[A-Za-z]:\\") ||
                  !exe.EndsWith(@"\OpenPet.exe", StringComparison.OrdinalIgnoreCase)))
-                throw new IOException("Wybierz stały folder lokalny i nazwę OpenPet.exe.");
+                throw new IOException("Keep the name OpenPet.exe and place it in a permanent local folder.");
             if (connect && Regex.IsMatch(exe, @"[\x00-\x1f&|%$\u2018-\u201b\u2028\u2029]"))
-                throw new IOException("Przenieś OpenPet.exe do folderu bez znaków specjalnych.");
+                throw new IOException("Move OpenPet.exe to a folder without special characters in its path.");
 
             byte[] original;
             var root = Read(target, out original);
             var disabled = root.Get("disableAllHooks");
             if (connect && agent == "claude" && disabled != null && disabled.Raw == "true")
-                throw new InvalidOperationException("Claude Code: disableAllHooks wyłącza integracje.");
+                throw new InvalidOperationException("Claude Code: disableAllHooks prevents integrations from running.");
             var hooks = root.Get("hooks");
             if (hooks == null) {
-                if (!connect) return "Brak integracji.";
+                if (!connect) return "Not connected.";
                 hooks = root.Add("hooks", "{}");
             }
             foreach (var ev in agent == "codex" ? Codex : Claude) {
@@ -154,7 +154,7 @@ namespace OpenPet
                     list = hooks.Add(ev, "[]");
                 }
                 if (list.Kind != '[')
-                    throw new InvalidDataException("Sekcja hooks." + ev + " nie jest listą.");
+                    throw new InvalidDataException("hooks." + ev + " must be an array.");
                 bool present = false, removed = false;
                 for (int i = list.Children.Count - 1; i >= 0; i--) {
                     string owner = Owner(list.Children[i], agent, ev);
@@ -166,14 +166,14 @@ namespace OpenPet
                 if (connect && !present) list.Add(null, Group(agent, ev, exe));
                 if (removed && list.Children.Count == 0) hooks.Remove(list);
             }
-            if (!root.Dirty) return connect ? "Integracja już dodana." : "Brak integracji.";
+            if (!root.Dirty) return connect ? "Already connected." : "Not connected.";
             if (hooks.Children.Count == 0) root.Remove(hooks);
             var output = root.Render(0) + Environment.NewLine;
             Json.Parse(output);
             Save(target, output, original);
-            return !connect ? "Odłączono. Rozpocznij nową sesję." : agent == "codex"
-                ? "Dodano. Uruchom Codex ponownie i zatwierdź wpisy OpenPet w /hooks lub Ustawienia → Hooks."
-                : "Dodano. Otwórz nową sesję Claude Code w zaufanym projekcie.";
+            return !connect ? "Disconnected. Start a new session." : agent == "codex"
+                ? "Connected. Restart Codex and approve the OpenPet entries in /hooks or Settings → Hooks."
+                : "Connected. Start a new Claude Code session in a trusted project.";
         }
 
         static void Save(string target, string value, byte[] original)
@@ -191,7 +191,7 @@ namespace OpenPet
                 if (original == null) { File.Move(temp, target); return; }
                 byte[] current = File.ReadAllBytes(target);
                 if (!System.Collections.StructuralComparisons.StructuralEqualityComparer.Equals(current, original))
-                    throw new IOException("Konfiguracja została zmieniona. Spróbuj ponownie.");
+                    throw new IOException("The configuration has changed. Try again.");
                 string backup = target + ".openpet-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") +
                                 "-" + suffix.Substring(0, 8) + ".bak";
                 File.Replace(temp, target, backup);
@@ -271,7 +271,7 @@ namespace OpenPet
                 int nodes;
                 static readonly Regex Atom = new Regex(@"\G(?:true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)");
                 public Parser(string text) { source = text; }
-                public Exception Error() { return new InvalidDataException("Niepoprawny JSON lub powtórzony klucz; pozycja " + I + "."); }
+                public Exception Error() { return new InvalidDataException("Invalid JSON or duplicate key at position " + I + "."); }
                 public char Peek()
                 {
                     while (I < source.Length && " \t\r\n".IndexOf(source[I]) >= 0) I++;

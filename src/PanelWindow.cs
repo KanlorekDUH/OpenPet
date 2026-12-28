@@ -18,14 +18,14 @@ namespace OpenPet
         float z;
         int hover=-1,key=-1,page;
         bool[] setup=new bool[4];
-        string[] status={"Brak integracji","Brak integracji","Nie wykryto konfiguracji","Nie wykryto konfiguracji"};
+        string[] status={"Not connected","Not connected","No configuration found","No configuration found"};
         bool autorun;
         Options opt;
         Graphics g;
-        static readonly string[] Names={"Postacie","Agenci","Ustawienia"};
+        static readonly string[] Names={"Characters","Agents","Settings"};
         static readonly string[] Demos={"thinking","working","attention","done","error","sleeping"};
-        static readonly string[] DemoLabels={"Myślenie","Praca","Prośba o zgodę","Sukces","Błąd","Drzemka"};
-        static readonly string[] Notes={"Po dodaniu zaufaj wpisom OpenPet w /hooks lub Ustawienia → Hooks.","Otwórz nową sesję Claude Code w zaufanym projekcie.","Działa przez zdarzenia w aplikacji, IDE i CLI. Po zmianie uruchom je ponownie.","Lokalna wtyczka Cordis. Po zmianie uruchom dsh ponownie."};
+        static readonly string[] DemoLabels={"Thinking","Coding","Approval request","Success","Error","Nap"};
+        static readonly string[] Notes={"Review and approve OpenPet in /hooks or Settings → Hooks.","Start a new Claude Code session in a trusted project.","Restart the app, IDE or CLI after changing the connection.","Uses a local Cordis plugin. Restart dsh after making changes."};
         static readonly Color bg=Palette.Bg,white=Palette.Ink,mint=Palette.Mint,soft=Palette.Soft,dim=Palette.Muted,line=Palette.Line,card=Palette.Surface;
         static Rectangle R(int x,int y,int w,int h){return new Rectangle(x,y,w,h);}
         public PanelWindow(Host app) {
@@ -64,7 +64,7 @@ namespace OpenPet
             targets.Clear();
             Palette.Mark(g,32,19,38);
             L("OpenPet",79,16,167,42,24,white,true,false);
-            int[] xx={437,549,650};int[] ww={112,101,146};
+            int[] xx={437,567,668};int[] ww={130,101,128};
             for(int i=0;i<3;i++) {
                 int k=i;var r=R(xx[i],17,ww[i],42);
                 bool hit=HitArea(r,()=>SwitchTab(k));
@@ -142,14 +142,15 @@ namespace OpenPet
             Palette.Star(g,Color.FromArgb(153,accent),80,182,7);
             Palette.Star(g,Color.FromArgb(211,accent),303,316,10);
             L(PetArt.Names[i],360,92,270,49,29,white,true,false);
-            L("Cała ekipa",647,98,97,37,15,opt.Party?mint:white,true,false);
+            L("Team mode",647,98,97,37,15,opt.Party?mint:white,true,false);
             Toggle(R(646,98,150,37),opt.Party,()=>{view=i;opt.Party=!opt.Party;opt.Character=i;host.Change(true);host.ShowPets(true);});
-            string meta=PetArt.Slots[i]==null?"Animacja klatkowa   /   10 kl./s":PetArt.Slots[i].IsPng?"PNG   /   ruch całej sylwetki":
-                PetArt.Slots[i].PoseCount+" póz   /   "+PetArt.Slots[i].AnimationCount+" animacji";
-            if(PetArt.Errors[i]!=null)meta="Nie znaleziono grafiki. Wybierz plik ponownie.";
+            string meta=PetArt.Slots[i]==null?"Frame-by-frame   /   "+Astra.Rate+" fps":PetArt.Slots[i].IsPng?"PNG   /   Full-body motion":
+                PetArt.Slots[i].PoseCount+(PetArt.Slots[i].PoseCount==1?" pose":" poses")+"   /   "+
+                PetArt.Slots[i].AnimationCount+(PetArt.Slots[i].AnimationCount==1?" animation":" animations");
+            if(PetArt.Errors[i]!=null)meta="Unable to load artwork. Select the file again.";
             L(meta,361,140,432,25,14,PetArt.Errors[i]==null?accent:Palette.Peach,true,false);
-            L(opt.Party?"Każdy agent ma osobną postać.":"Wybrana postać reaguje na wszystkich agentów.",361,172,438,27,15,soft,false,false);
-            L(opt.Party?"PODGLĄD AGENTA":"PROFILE POSTACI",362,218,429,21,12,dim,true,false);
+            L(opt.Party?"Each agent has its own character.":"This character reacts to all connected agents.",361,172,438,27,15,soft,false,false);
+            L(opt.Party?"PREVIEW BY AGENT":"CHARACTER PROFILES",362,218,429,21,12,dim,true,false);
             for(int j=0;j<4;j++){
                 int k=j,x=363+j%2*222,y=246+j/2*50;
                 var r=R(x,y,211,42);
@@ -162,15 +163,15 @@ namespace OpenPet
                 L(Signal.Titles[j],x+30,y,154,42,14,on?white:soft,true,false);
                 if(on)Palette.Check(g,tone,x+190,y+21);
             }
-            Button("Wczytaj PNG lub paczkę…",R(363,356,252,42),()=>Import(i),false,false,14);
-            Button(PetArt.Slots[i]==null&&PetArt.Errors[i]==null?(host!=null&&host.Showing?"Zatrzymaj pokaz":"Pokaz animacji"):"Przywróć Astrę",R(627,356,169,42),()=>{
+            Button("Load PNG or pack…",R(363,356,252,42),()=>Import(i),false,false,14);
+            Button(PetArt.Slots[i]==null&&PetArt.Errors[i]==null?(host!=null&&host.Showing?"Stop preview":"Play animations"):"Restore Astra",R(627,356,169,42),()=>{
                 if(PetArt.Slots[i]==null&&PetArt.Errors[i]==null)host.Showcase();
                 else {PetArt.Replace(i,null);opt.Packs[i]=null;host.Change(true);}
             },false,false,14);
-            L("Przeciągnij i puść przy górze lub boku ekranu, żeby się złapała.",361,401,438,26,13,dim,false,false);
-            L("Przetestuj reakcje",31,433,300,30,18,white,true,false);
-            Button("Podniesienie",R(439,430,151,35),()=>host.Demo("dragged"),false,false,13);
-            Button("Wspinaczka i sufit",R(601,430,195,35),()=>host.Trip(),false,false,13);
+            L("Drop near a side to climb or near the top to hang.",361,401,438,26,13,dim,false,false);
+            L("Try a reaction",31,433,300,30,18,white,true,false);
+            Button("Pick up",R(439,430,151,35),()=>host.Demo("dragged"),false,false,13);
+            Button("Climb and hang",R(601,430,195,35),()=>host.Trip(),false,false,13);
             int bx=32;
             int[] widths={120,99,163,108,97,127};
             for(int j=0;j<Demos.Length;j++){
@@ -180,12 +181,12 @@ namespace OpenPet
             }
         }
         void Import(int slot){
-            using(var dlg=new OpenFileDialog{Title="OpenPet  ·  Wybierz pack.json lub grafikę PNG",Filter="Paczka lub grafika|*.json;*.png|Manifest paczki|*.json|Grafika PNG|*.png",CheckFileExists=true,RestoreDirectory=true}) {
+            using(var dlg=new OpenFileDialog{Title="OpenPet  ·  Choose pack.json or a PNG image",Filter="Character packs and images|*.json;*.png|Pack manifest|*.json|PNG image|*.png",CheckFileExists=true,RestoreDirectory=true}) {
                 if(dlg.ShowDialog(this)!=DialogResult.OK)return;
                 try {
                     PetArt.Replace(slot,dlg.FileName);opt.Packs[slot]=dlg.FileName;
                     host.Change(true);host.ShowPets(true);lastPreview="";
-                } catch(Exception e){MessageBox.Show(this,e.Message,"OpenPet  ·  Nie można wczytać pliku",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+                } catch(Exception e){MessageBox.Show(this,e.Message,"OpenPet  ·  Could not load file",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
             }
         }
         void RefreshAgents(){
@@ -200,23 +201,23 @@ namespace OpenPet
                 string a=Signal.Agents[i],title=Signal.Titles[i],exe=Application.ExecutablePath;
                 string path=i<2?CodingHooks.ConfigPath(a):OtherHooks.ConfigPath(a);
                 bool add=!setup[i];
-                string intro=add?"Dodać lokalną integrację OpenPet dla "+title+"?":"Usunąć integrację OpenPet dla "+title+"?";
-                string note=add?"Agent będzie uruchamiał ten plik przy zdarzeniach:\n"+exe+
-                     "\n\nOpenPet przetwarza dane na komputerze. Nie zapisuje treści poleceń ani kodu. Nie przenoś pliku EXE po podłączeniu.":
-                    "Pozostałe integracje nie zostaną odłączone.";
-                if(i==3)note+="\nZmiana obejmuje również moduł openpet-desktop.mjs.";
-                if(MessageBox.Show(this,intro+"\n\n"+note+"\n\nPlik konfiguracji:\n"+path+
-                    "\n\nPrzed zmianą istniejącego pliku powstanie kopia .bak.","OpenPet  ·  "+title,
+                string intro=add?"Connect OpenPet to "+title+"?":"Disconnect OpenPet from "+title+"?";
+                string note=add?"The agent will run this file when events occur:\n"+exe+
+                     "\n\nOpenPet processes events locally and does not save prompts or code. Keep the executable in this folder while connected.":
+                    "Your other agent connections will stay active.";
+                if(i==3)note+="\nThis also updates the openpet-desktop.mjs module.";
+                if(MessageBox.Show(this,intro+"\n\n"+note+"\n\nConfiguration file:\n"+path+
+                    "\n\nOpenPet will create a .bak backup before changing an existing file.","OpenPet  ·  "+title,
                     MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                 string message=i<2?(add?CodingHooks.Connect(a,exe):CodingHooks.Disconnect(a,exe)):
                     (add?OtherHooks.Connect(a,exe):OtherHooks.Disconnect(a,exe));
                 MessageBox.Show(this,message,"OpenPet  ·  "+title,MessageBoxButtons.OK,MessageBoxIcon.Information);
-            } catch(Exception ex){MessageBox.Show(this,ex.Message,"OpenPet  ·  Nie zmieniono połączenia",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+            } catch(Exception ex){MessageBox.Show(this,ex.Message,"OpenPet  ·  Could not update connection",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
             finally {RefreshAgents();Invalidate();}
         }
         void Agents(){
-            Title("Połącz agentów","Wybierz narzędzia, które mają wysyłać zdarzenia. Treść rozmów nie jest zapisywana.");
-            Button("Odśwież",R(681,93,115,35),()=>RefreshAgents(),false,false,13);
+            Title("Connect agents","Choose which tools send events to OpenPet. OpenPet does not save your conversations.");
+            Button("Refresh",R(681,93,115,35),()=>RefreshAgents(),false,false,13);
             string[] glyph={">_","✳","A","ds"};
             for(int i=0;i<4;i++) {
                 int y=167+i*91,k=i;
@@ -227,13 +228,13 @@ namespace OpenPet
                 L(Signal.Titles[i],105,y+10,211,30,17,white,true,false);
                 L(status[i],321,y+11,335,29,13,setup[i]?mint:dim,false,false);
                 L(Notes[i],105,y+39,550,30,13,soft,false,false);
-                Button(setup[i]?"Odłącz":"Połącz",R(666,y+22,110,38),()=>Connect(k),!setup[i],false,14);
+                Button(setup[i]?"Disconnect":"Connect",R(666,y+22,110,38),()=>Connect(k),!setup[i],false,14);
             }
         }
         void Behavior(){
-            Title("Na pulpicie","Zmiany widać od razu. Prawy przycisk na maskotce lub ikonie w zasobniku otwiera menu.");
+            Title("Desktop settings","Changes take effect immediately. Right-click your pet or the system tray icon to open the menu.");
             Box(R(32,169,375,90),card,14);
-            L("Rozmiar",47,179,210,29,16,white,true,false);
+            L("Pet size",47,179,210,29,16,white,true,false);
             L(opt.Size+" px",303,179,92,29,14,mint,true,true);
             int[] sizes={112,144,184,224,268,320};
             for(int i=0;i<sizes.Length;i++){
@@ -241,24 +242,24 @@ namespace OpenPet
             }
             Box(R(421,169,375,90),card,14);
             int count=Screen.AllScreens.Length;
-            L("Ekran "+(opt.Monitor+1)+" z "+count,437,179,220,29,16,white,true,false);
-            L("Punkt startowy maskotki",437,209,204,30,13,soft,false,false);
-            Button(count==1?"Wyśrodkuj":"Następny",R(648,196,131,38),()=>{opt.Monitor=(opt.Monitor+1)%count;opt.Home=.5;host.Change(true);host.ShowPets(true);},false,false,14);
-            Setting(0,"Spacery i wspinaczka",opt.Move,()=>opt.Move=!opt.Move);
-            Setting(1,"Dymki z opisem czynności",opt.Bubbles,()=>opt.Bubbles=!opt.Bubbles);
-            Setting(2,"Zawsze na wierzchu",opt.Top,()=>opt.Top=!opt.Top);
-            Setting(3,"Dźwięki powiadomień",opt.Sound,()=>opt.Sound=!opt.Sound);
-            Setting(4,"Klikanie przez maskotkę",opt.Through,()=>opt.Through=!opt.Through);
-            Setting(5,"Tryb oszczędny  ·  15 kl./s",opt.Eco,()=>opt.Eco=!opt.Eco);
-            Setting(6,"Uruchamiaj z Windows",autorun,()=>{Options.AutoStart=!autorun;autorun=Options.AutoStart;});
-            Setting(7,"Wstrzymaj reakcje agentów",host!=null&&host.Quiet,()=>host.Quiet=!host.Quiet);
+            L("Display "+(opt.Monitor+1)+" of "+count,437,179,220,29,16,white,true,false);
+            L("Where your pet starts",437,209,204,30,13,soft,false,false);
+            Button(count==1?"Center pet":"Next display",R(648,196,131,38),()=>{opt.Monitor=(opt.Monitor+1)%count;opt.Home=.5;host.Change(true);host.ShowPets(true);},false,false,14);
+            Setting(0,"Roam and climb",opt.Move,()=>opt.Move=!opt.Move);
+            Setting(1,"Always on top",opt.Top,()=>opt.Top=!opt.Top);
+            Setting(2,"Notification sounds",opt.Sound,()=>opt.Sound=!opt.Sound);
+            Setting(3,"Click through pet",opt.Through,()=>opt.Through=!opt.Through);
+            Setting(4,"Power saving",opt.Eco,()=>opt.Eco=!opt.Eco);
+            Setting(5,"Start with Windows",autorun,()=>{Options.AutoStart=!autorun;autorun=Options.AutoStart;},false);
+            Setting(6,"Pause agent reactions",host!=null&&host.Quiet,()=>host.Quiet=!host.Quiet,false);
         }
-        void Setting(int i,string title,bool value,Action change){
-            int x=32+(i%2)*389,y=272+i/2*65;
-            Box(R(x,y,375,56),card,12);
+        void Setting(int i,string title,bool value,Action change,bool saveOptions=true){
+            int x=32+(i%2)*389,y=272+i/2*65,width=i==6?764:375;
+            Box(R(x,y,width,56),card,12);
             L(title,x+16,y,283,56,15,white,true,false);
-            Toggle(R(x+15,y,342,56),value,()=>{
-                try {change();if(i<6)host.Change(false);}catch(Exception e){MessageBox.Show(this,e.Message,"OpenPet");}
+            if(i==6)L("Applies to this session only",x+389,y,275,56,13,soft,false,false);
+            Toggle(R(x+15,y,width-33,56),value,()=>{
+                try {change();if(saveOptions)host.Change(false);}catch(Exception e){MessageBox.Show(this,e.Message,"OpenPet");}
             });
         }
         void Footer(){
@@ -266,13 +267,13 @@ namespace OpenPet
             bool hide=host!=null&&host.Hidden;
             bool waiting=host==null||host.Events.Last==null;
             bool issue=host!=null&&host.PipeError!="";
-            string last=issue?"Nie działa kanał zdarzeń. Uruchom program ponownie.":host!=null&&host.Quiet?"Reakcje wstrzymane":
-                waiting?"Czekam na sygnał agenta":host.Events.Last.Title+"  ·  "+host.Events.Last.Caption+"  ·  "+Age(host.Now-host.Events.LastAt);
+            string last=issue?"Event channel unavailable. Restart OpenPet.":host!=null&&host.Quiet?"Agent reactions paused":
+                waiting?"Waiting for agent activity":host.Events.Last.Title+"  ·  "+host.Events.Last.Caption+"  ·  "+Age(host.Now-host.Events.LastAt);
             Palette.Dot(g,issue?Palette.Peach:mint,40,569,4.3f);
             L(last,52,549,436,39,13,soft,false,false);
-            Button(hide?"Pokaż na pulpicie":"Ukryj z pulpitu",R(496,552,144,35),()=>host.ShowPets(hide),false,false,13);
-            Button(page==0?"Połącz agentów":"Wróć do postaci",R(652,552,144,35),()=>SwitchTab(page==0?1:0),true,false,13);
+            Button(hide?"Show on desktop":"Hide from desktop",R(496,552,144,35),()=>host.ShowPets(hide),false,false,13);
+            Button(page==0?"Connect agents":"Back to characters",R(652,552,144,35),()=>SwitchTab(page==0?1:0),true,false,13);
         }
-        static string Age(double t){return t<3?"teraz":t<60?((int)t+" s temu"):t<3600?((int)t/60+" min temu"):((int)t/3600+" godz. temu");}
+        static string Age(double t){return t<3?"Just now":t<60?((int)t+"s ago"):t<3600?((int)t/60+"m ago"):((int)t/3600+"h ago");}
     }
 }

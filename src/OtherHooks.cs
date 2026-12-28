@@ -19,14 +19,14 @@ namespace OpenPet
         public static string ConfigPath(string agent)
         {
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (String.IsNullOrEmpty(home)) throw new IOException("Nie znaleziono profilu użytkownika.");
+            if (String.IsNullOrEmpty(home)) throw new IOException("User profile not found.");
             if (agent == "antigravity") return Path.Combine(home, ".gemini", "config", "hooks.json");
-            if (agent != "deepseek") throw new ArgumentException("Nieznany agent.");
+            if (agent != "deepseek") throw new ArgumentException("Unknown agent.");
             string dir = Environment.GetEnvironmentVariable("DSH_HOME");
             if (String.IsNullOrWhiteSpace(dir)) dir = Path.Combine(home, ".dsh");
             if (dir.StartsWith("~/") || dir.StartsWith("~\\")) dir = Path.Combine(home, dir.Substring(2));
             if (!Regex.IsMatch(dir, @"^[A-Za-z]:[\\/]"))
-                throw new IOException("Ustaw DSH_HOME na pełną ścieżkę lokalną.");
+                throw new IOException("Set DSH_HOME to an absolute local path.");
             return Path.Combine(Path.GetFullPath(dir), "cordis.patch.yml");
         }
 
@@ -41,10 +41,10 @@ namespace OpenPet
             try
             {
                 string path = ConfigPath(agent), exe = ReadTarget(agent, path);
-                if (exe != null) return File.Exists(exe) ? "Połączono" : "Połącz ponownie • zmieniono ścieżkę";
-                return Directory.Exists(Path.GetDirectoryName(path)) ? "Niepołączono" : "Nie wykryto konfiguracji";
+                if (exe != null) return File.Exists(exe) ? "Connected" : "Reconnect · path changed";
+                return Directory.Exists(Path.GetDirectoryName(path)) ? "Not connected" : "Configuration not found";
             }
-            catch { return "Sprawdź konfigurację"; }
+            catch { return "Check the configuration"; }
         }
 
         public static string Connect(string agent, string exePath) { return Change(agent, exePath, true, ConfigPath(agent)); }
@@ -53,23 +53,23 @@ namespace OpenPet
         // Explicit path parameter lets tests work entirely outside real preferences.
         internal static string Change(string agent, string exePath, bool connect, string path)
         {
-            if (agent != "antigravity" && agent != "deepseek") throw new ArgumentException("Nieznany agent.");
+            if (agent != "antigravity" && agent != "deepseek") throw new ArgumentException("Unknown agent.");
             if (connect && (!Regex.IsMatch(exePath, @"^[A-Za-z]:[\\/]") ||
                 !exePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || exePath.IndexOfAny(Path.GetInvalidPathChars()) >= 0))
-                throw new IOException("Wybierz plik EXE na dysku lokalnym.");
+                throw new IOException("Choose an EXE file on a local drive.");
             if (connect && agent == "antigravity" && exePath.IndexOfAny(new char[] { '%', '!' }) >= 0)
-                throw new IOException("Przenieś OpenPet do katalogu bez znaków % i ! przed połączeniem z Antigravity.");
+                throw new IOException("Before connecting to Antigravity, move OpenPet to a path without % or !.");
             string directory = Path.GetDirectoryName(path);
             if (Directory.Exists(directory) && (File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Katalog konfiguracji jest dowiązaniem. Zmień ustawienia ręcznie.");
+                throw new IOException("The configuration folder is a link. Update the settings manually.");
             string original = Read(path);
-            if (!connect && original == null) return "Brak połączenia.";
+            if (!connect && original == null) return "Not connected.";
             string backup;
             if (agent == "antigravity")
             {
                 string json = String.IsNullOrWhiteSpace(original) ? "{}" : original;
                 string text = GoogleUpdate(json, connect ? exePath : null);
-                if (!connect && text == json) return "Brak połączenia.";
+                if (!connect && text == json) return "Not connected.";
                 backup = Commit(path, original, text);
             }
             else
@@ -77,7 +77,7 @@ namespace OpenPet
                 string script = Path.Combine(Path.GetDirectoryName(path), Module);
                 string yaml = original ?? "[]\n";
                 string text = DshUpdate(yaml, connect);
-                if (!connect && text == yaml) return "Brak połączenia.";
+                if (!connect && text == yaml) return "Not connected.";
                 string oldCode = Read(script);
                 if (connect)
                 {
@@ -93,12 +93,12 @@ namespace OpenPet
                         ModuleTarget(oldCode);
                         if (Read(script) == oldCode) File.Move(script, BackupName(script));
                     }
-                    catch (Exception) { return "Odłączono. Pozostawiono nieaktywny moduł " + script + ". Uruchom Harness ponownie."; }
+                    catch (Exception) { return "Disconnected. The inactive module was left in place: " + script + ". Restart DeepSeek Harness."; }
                 }
             }
-            return (connect ? "Połączono. " : "Odłączono. ") + "Uruchom ponownie " +
+            return (connect ? "Connected. " : "Disconnected. ") + "Restart " +
                 (agent == "deepseek" ? "DeepSeek Harness." : "Antigravity.") +
-                (String.IsNullOrEmpty(backup) ? "" : "\nKopia: " + backup);
+                (String.IsNullOrEmpty(backup) ? "" : "\nBackup: " + backup);
         }
 
         internal static string ReadTarget(string agent, string path)
@@ -122,9 +122,9 @@ namespace OpenPet
             if (!File.Exists(path)) return null;
             var file = new FileInfo(path);
             if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length > 4194304)
-                throw new IOException("Nietypowy plik konfiguracji lub rozmiar powyżej 4 MiB: " + path);
+                throw new IOException("Unsupported configuration file or size over 4 MiB: " + path);
             string value = Utf8.GetString(File.ReadAllBytes(path));
-            if (value.IndexOf('\0') >= 0) throw new IOException("Konfiguracja musi być zapisana w UTF-8: " + path);
+            if (value.IndexOf('\0') >= 0) throw new IOException("Save the configuration as UTF-8: " + path);
             return value;
         }
 
@@ -148,7 +148,7 @@ namespace OpenPet
                     stream.Write(data, 0, data.Length);
                     stream.Flush(true);
                 }
-                if (Read(path) != before) throw new IOException("Konfiguracja zmieniła się podczas zapisu. Spróbuj ponownie.");
+                if (Read(path) != before) throw new IOException("The configuration changed while saving. Try again.");
                 if (before == null) File.Move(temp, path);
                 else File.Replace(temp, path, backup);
                 return backup;
@@ -176,8 +176,8 @@ namespace OpenPet
 
         static IOException Conflict(string file)
         {
-            return new IOException("Niestandardowa konfiguracja w " + file +
-                ". Sprawdź składnię i wpis " + Key + ". Nie nadpisano ustawień.");
+            return new IOException("Unexpected configuration in " + file +
+                ". Check the syntax and the entry for " + Key + ". No settings were overwritten.");
         }
 
         // Preserve the original JSON spelling, order, whitespace and numeric precision of unrelated entries.

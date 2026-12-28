@@ -19,21 +19,21 @@ namespace OpenPet
         internal static readonly string[] Agents = { "codex", "claude", "antigravity", "deepseek" };
         internal static readonly string[] Titles = { "Codex", "Claude Code", "Antigravity", "DeepSeek Harness" };
         internal static readonly string[] States = { "idle","thinking","working","attention","grateful","done","error","surprised" };
-        internal static readonly string[] Work = { "Pracuję…", "Piszę kod…", "Czytam pliki…", "Szukam…", "Wykonuję polecenie…", "Uruchamiam testy…" };
+        internal static readonly string[] Work = { "Working", "Writing code", "Reading files", "Searching", "Running a command", "Running tests" };
         internal int AgentIndex { get { return Array.IndexOf(Agents,Agent); } }
         internal string Title { get { return AgentIndex < 0 ? "OpenPet" : Titles[AgentIndex]; } }
         internal string Caption
         {
             get {
                 switch (State) {
-                    case "thinking": return "Myślę…";
+                    case "thinking": return "Thinking";
                     case "working": return Work[int.Parse(Activity)];
-                    case "attention": return "Potrzebuję Cię!";
-                    case "grateful": return "Dzięki!";
-                    case "done": return "Gotowe!";
-                    case "error": return "Coś poszło nie tak";
-                    case "surprised": return "Niespodzianka!";
-                    default: return "Odpoczywam";
+                    case "attention": return "Needs your input";
+                    case "grateful": return "Input received";
+                    case "done": return "Done";
+                    case "error": return "Error";
+                    case "surprised": return "Surprise";
+                    default: return "Idle";
                 }
             }
         }

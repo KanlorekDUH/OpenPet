@@ -72,7 +72,7 @@ namespace OpenPet {
                     using(var pet=new DesktopPet(host,n,n)){
                         string[] states={"","thinking","working","attention","done","error","sleeping","grateful","walking","jumping","falling","climbing","sitting","dragged","surprised"};
                         for(int i=0;i<80;i++){
-                            pet.Frame(i*.4,.04,states[i%states.Length],"Codex  ·  Piszę kod…",null);
+                            pet.Frame(i*.4,.04,states[i%states.Length],null);
                             Assert(pet.LayerError==0,"layer "+n+" Win32 "+pet.LayerError);
                         }
                     }
@@ -95,7 +95,7 @@ namespace OpenPet {
         }
         static void Movement(){
             var bounds=new Rectangle(-1820,-287,1703,973);
-            using(var h=new Host(new Options{Bubbles=false,Move=false})){
+            using(var h=new Host(new Options{Move=false})){
                 foreach(int n in new[]{112,144,184,224,268,320}){
                     h.Opt.Size=n;
                     using(var pet=new DesktopPet(h,0,-1)){
@@ -103,7 +103,7 @@ namespace OpenPet {
                         double t=0;
                         foreach(string state in new[]{"","working","thinking","walking","sleeping","attention","grateful","error"}){
                             for(int k=0;k<8;k++){
-                                t+=.101;m.Tick(t,.1,state,false);pet.DrawAt(t,state,"");
+                                t+=.101;m.Tick(t,.1,state,false);pet.DrawAt(t,state);
                                 using(var b=pet.Snapshot())Assert(pet.Origin.Y+AlphaEdge(b,"bottom",0,b.Height)==bounds.Bottom-1,"feet "+n+" "+state);
                             }
                         }
@@ -112,7 +112,7 @@ namespace OpenPet {
                             m.Grab(p,t);m.Release(p,t+.3,true,true); t+=.3;
                             Assert(m.Mode=="climbing"&&m.Left==left,"side grab");
                             for(int k=0;k<8;k++){
-                                pet.DrawAt(t+k*.101,"","");
+                                pet.DrawAt(t+k*.251,"");
                                 using(var b=pet.Snapshot()){
                                     int contact=pet.Origin.X+AlphaEdge(b,left?"left":"right",pet.HeaderHeight,pet.HeaderHeight+(int)(pet.PixelSide*.39));
                                     Assert(contact==(left?bounds.Left:bounds.Right-1),"wall "+left+"/"+n+" got "+contact);
@@ -122,7 +122,7 @@ namespace OpenPet {
                             Assert(m.Mode=="ceiling"&&m.Left!=left,"turn corner");
                             double x=m.X;
                             for(int k=0;k<9;k++){
-                                m.Tick(t+=.101,.1,"",true);pet.DrawAt(t,"","");
+                                m.Tick(t+=.251,.1,"",true);pet.DrawAt(t,"");
                                 using(var b=pet.Snapshot())Assert(pet.Origin.Y+AlphaEdge(b,"top",0,b.Height)==bounds.Top,"roof "+n);
                             }
                             Assert(left?m.X>x:m.X<x,"moving across top");
@@ -133,7 +133,7 @@ namespace OpenPet {
                         }
                         Point grip=new Point(-985,24);
                         m.Grab(grip,t);grip.X+=57;m.Pull(grip,t+=.04);
-                        pet.DrawAt(t,"","");
+                        pet.DrawAt(t,"");
                         using(var b=pet.Snapshot()){
                             int pinX=pet.Origin.X+(int)Math.Round(b.Width*.5);
                             int pinY=pet.Origin.Y+pet.HeaderHeight+(int)Math.Round(Astra.PinY*pet.PixelSide/320.0);
@@ -152,25 +152,24 @@ namespace OpenPet {
             }
             var frames=new HashSet<int>();
             for(int i=0;i<28;i++){
-                int id=Astra.FrameId("working",i*.1,true);
-                Assert(id==Astra.FrameId("working",i*.1+.09999,true),"subframe change");
+                int id=Astra.FrameId("working",i*.25,true);
+                Assert(id==Astra.FrameId("working",i*.25+.24999,true),"subframe change");
                 frames.Add(id);
             }
-            Assert(frames.Count==8,"typing cels");
-            Console.WriteLine("Desktop contacts, carry, climb, ceiling, 10 fps: OK");
+            Assert(frames.Count==5&&Astra.Rate==4,"typing at four fps");
+            Console.WriteLine("Desktop contacts, carry, climb, ceiling, 4 fps: OK");
         }
         static void SilentCarry(){
             var frames=new HashSet<int>();
             foreach(string state in new[]{"dragged","drag_left","drag_right"}){
-                Assert(Words.ForState(state)=="","no carry dialogue");
                 for(int k=0;k<65;k++){
-                    int cel=Astra.FrameId(state,k*.1,false);
-                    Assert(cel>=64&&cel<=71&&(k<7||cel>=68),"new carry cels and no arm reset");
+                    int cel=Astra.FrameId(state,k*.25,false);
+                    Assert(cel>=28&&cel<=31&&(k<2||cel>=29),"new carry cels and no arm reset");
                     frames.Add(cel);
                 }
             }
-            Assert(frames.Count==8,"eight carry frames");
-            using(var h=new Host(new Options{Size=268,Bubbles=true}))
+            Assert(frames.Count==4,"four carry frames");
+            using(var h=new Host(new Options{Size=268}))
             using(var pet=new DesktopPet(h,0,0)){
                 var m=pet.Body;
                 int n=m.Side;
@@ -181,7 +180,7 @@ namespace OpenPet {
                     for(int i=0;i<28;i++){
                         double t=pass*3+i*.1;
                         if(pass==1)m.Pull(grip,t);
-                        pet.DrawAt(t,pass==0?"dragged":"working","Codex  ·  Próba");
+                        pet.DrawAt(t,pass==0?"dragged":"working");
                         using(var b=pet.Snapshot()){
                             int edge=AlphaEdge(b,"top",0,b.Height);
                             Assert(edge>=pet.HeaderHeight&&edge<pet.HeaderHeight+n/4,"no speech in preview or real pickup");
@@ -191,22 +190,22 @@ namespace OpenPet {
                 m.EndPickupPreview(6,n/2);
                 Assert(m.Dragging,"preview cannot interrupt real pickup");
             }
-            using(var h=new Host(new Options{Size=184,Bubbles=true}))
+            using(var h=new Host(new Options{Size=184}))
             using(var pet=new DesktopPet(h,0,-1)){
-                pet.Frame(1,.02,"dragged","Próba",null);
-                pet.Frame(2,.02,"","",null);
+                pet.Frame(1,.02,"dragged",null);
+                pet.Frame(2,.02,"",null);
                 if(pet.Body.Zone.Height>pet.PixelSide*1.7+pet.HeaderHeight){
                     Assert(pet.Body.Airborne,"preview ends with a fall");
-                    for(int i=1;i<=80;i++)pet.Frame(2+i*.02,.02,"","",null);
+                    for(int i=1;i<=80;i++)pet.Frame(2+i*.02,.02,"",null);
                     Assert(pet.Body.LandedAt>2,"preview lands with dust");
                 }
-                pet.DrawAt(3.7,"working","Codex");
-                using(var b=pet.Snapshot())Assert(AlphaEdge(b,"top",0,b.Height)<pet.HeaderHeight+pet.PixelSide*.2,"regular bubbles still work");
+                pet.DrawAt(3.7,"working");
+                using(var b=pet.Snapshot())Assert(AlphaEdge(b,"top",0,b.Height)>pet.HeaderHeight+pet.PixelSide*.28,"no bubble above the laptop");
             }
             Console.WriteLine("Silent carry and preview: OK");
         }
         static void LandingDust(){
-            using(var h=new Host(new Options{Size=320,Bubbles=false}))
+            using(var h=new Host(new Options{Size=320}))
             using(var pet=new DesktopPet(h,0,-1))
             using(var plain=new DesktopPet(h,0,-1)){
                 var m=pet.Body;
@@ -222,7 +221,7 @@ namespace OpenPet {
                 m.Grab(p,t);m.Release(p,t+=.3,false,true);
                 for(int i=0;i<100&&m.Airborne;i++)m.Tick(t+=.02,.02,"working",false);
                 Assert(m.Recovering&&m.LandedAt==t&&m.Impact>0&&m.Impact<.55,"soft landing during reaction");
-                pet.DrawAt(t,"working","Codex");
+                pet.DrawAt(t,"working");
                 Assert(pet.CurrentArt=="land_flop","agent must not hide a seated impact");
                 p.Y=n/2;
                 m.Grab(p,t);m.Release(p,t+=.3,true,true);
@@ -235,15 +234,15 @@ namespace OpenPet {
                 Assert(m.Recovering&&m.LandedAt==t&&m.Impact==1,"burst on first ground contact");
                 plain.Body.Zone=m.Zone;plain.Body.X=m.X;plain.Body.Y=m.Y;
                 var ids=new HashSet<int>();
-                for(int k=0;k<11;k++){
+                for(int k=0;k<8;k++){
                     double age=k*.1;
                     m.Tick(t+age,k==0?0:.1,"working",false);
-                    pet.DrawAt(t+age,"working","Codex");
-                    plain.DrawAt(t+age,"land_flop","");
+                    pet.DrawAt(t+age,"working");
+                    plain.DrawAt(t+age,"land_flop");
                     Assert(m.Recovering&&pet.CurrentArt=="land_flop"&&m.LandedAt==t,"uninterrupted recovery");
                     int cel=Astra.FrameId(pet.CurrentArt,age,false);
                     ids.Add(cel);
-                    Assert(k>=4||cel<76,"dust only in seated pose");
+                    Assert(cel==(k<3?26:27),"only seated poses at impact");
                     int floor=m.Zone.Bottom-pet.Origin.Y;
                     using(var puff=pet.Snapshot())
                     using(var clear=plain.Snapshot()){
@@ -254,12 +253,12 @@ namespace OpenPet {
                             if(x<puff.Width/2)left++;else right++;
                         }
                         if(k<3)Assert(left>0&&right>0,"first-frame dust on both sides");
-                        if(k>=4)Assert(left==0&&right==0,"no dust during stand-up");
+                        if(k>=4)Assert(left==0&&right==0,"no dust after impact");
                     }
                 }
-                Assert(ids.Count==8,"eight landing cels");
-                m.Tick(t+1.11,.1,"thinking",true);
-                pet.DrawAt(t+1.11,"thinking","");
+                Assert(ids.Count==2,"no stand-up cels");
+                m.Tick(t+.751,.1,"thinking",true);
+                pet.DrawAt(t+.751,"thinking");
                 Assert(!m.Recovering&&pet.CurrentArt=="thinking"&&m.LandedAt==t,"return to work without a second puff");
             }
             Console.WriteLine("Landing dust: OK");
@@ -289,6 +288,54 @@ namespace OpenPet {
                 Assert(m.Recovering&&Math.Abs(m.LandedX-x-5000*(zone.Bottom-y)/64000)<.01,"diagonal throw stops at contact");
             }
             Console.WriteLine("Fast collisions: OK");
+        }
+        static void Artwork(){
+            var opt=new JavaScriptSerializer().Deserialize<Options>("{\"Size\":320,\"Bubbles\":true,\"Home\":0.41}");
+            Assert(opt.Size==320&&opt.Home==.41,"old preferences still load");
+            Assert(!new JavaScriptSerializer().Serialize(opt).Contains("Bubbles"),"obsolete preference is ignored");
+            foreach(int size in new[]{112,144,184,224,268,320})CheckCels(size);
+            Console.WriteLine("No speech labels, nap marks and pixel-stable typing at all sizes: OK");
+        }
+        static void CheckCels(int size){
+            var opt=new Options{Size=size};
+            using(var h=new Host(opt))
+            using(var pet=new DesktopPet(h,0,0)){
+                int n=pet.PixelSide;
+                var m=pet.Body;m.Zone=new Rectangle(0,0,4*n,4*n);m.X=2*n;m.Y=4*n;
+                foreach(string state in new[]{"idle","working","thinking","attention","attention_urgent","error","done","grateful","sleeping"}){
+                    pet.DrawAt(0,state);
+                    using(var b=pet.Snapshot()){
+                        Assert(b.Width==n&&b.Height==n+2,"no label area above pet");
+                        Assert(AlphaEdge(b,"top",0,b.Height)>=pet.HeaderHeight,"single sprite surface");
+                        if(state=="sleeping"){
+                            int z=0;
+                            for(int y=0;y<n*.3;y++)for(int x=(int)(n*.68);x<n;x++)if(b.GetPixel(x,y).A>80)z++;
+                            Assert(z>12,"floating Zzz during naps");
+                        }
+                    }
+                }
+                pet.DrawAt(1,"working");
+                using(var first=pet.Snapshot()){
+                    var hand=new RectangleF(103,201,71,72);
+                    var eyes=new RectangleF(133,138,55,43);
+                    for(int i=1;i<=16;i++){
+                        pet.DrawAt(1+i*.25,"working");
+                        using(var frame=pet.Snapshot()){
+                            int changed=0,unexpected=0;
+                            for(int y=0;y<n;y++)for(int x=0;x<n;x++){
+                                int row=y+pet.HeaderHeight;
+                                if(frame.GetPixel(x,row).ToArgb()==first.GetPixel(x,row).ToArgb())continue;
+                                changed++;
+                                float u=x*320f/n,v=y*320f/n;
+                                if(!hand.Contains(u,v)&&!eyes.Contains(u,v))unexpected++;
+                            }
+                            Assert(unexpected==0,"stable colors outside hand and blink regions: "+unexpected);
+                            if(i==1)Assert(changed>25,"typing motion");
+                            if(i==16)Assert(changed==0,"exact loop");
+                        }
+                    }
+                }
+            }
         }
         static void ThrowSpeeds(){
             var zone=new Rectangle(0,0,20000,10000);
@@ -378,7 +425,7 @@ namespace OpenPet {
                 executable=Path.GetFullPath(args[0]); string dir=Path.GetFullPath(args[1]);
                 if(!File.Exists(executable)||Directory.Exists(dir))throw new Exception("Expected existing EXE and new folder");
                 Directory.CreateDirectory(dir);
-                Timing(); Files(dir);Assets(dir); Pipes(); Layers(); Movement(); SilentCarry(); LandingDust(); ThrowSpeeds(); FastCollisions();
+                Timing(); Files(dir);Assets(dir); Pipes(); Layers(); Movement(); SilentCarry(); Artwork(); LandingDust(); ThrowSpeeds(); FastCollisions();
                 Console.WriteLine("PASS: "+tests+" assertions");
                 return 0;
             }catch(Exception e){Console.WriteLine(e);return 1;}

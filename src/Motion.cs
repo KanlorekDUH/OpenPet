@@ -224,7 +224,7 @@ namespace OpenPet
             } else if(Mode=="ceiling"){
                 Y=TopLimit;
                 // Pause on each supporting hand; move mostly while transferring weight.
-                double omega=2*Math.PI/.4;
+                double omega=2*Math.PI/(3.0/Astra.Rate);
                 double distance=dt+.88*(Math.Sin(omega*(roofTime+dt))-Math.Sin(omega*roofTime))/omega;
                 roofTime+=dt;
                 X+=(Left?-1:1)*Math.Max(Side*.417,Zone.Width/22.0)*distance;
