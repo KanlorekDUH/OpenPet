@@ -1,0 +1,14 @@
+/build/
+/bin/
+/obj/
+/.vs/
+/outputs/
+*.exe
+*.dll
+*.pdb
+*.zip
+*.mp4
+*.bak
+*.user
+*.suo
+Thumbs.db

@@ -1,0 +1,387 @@
+using System;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Diagnostics;
+using System.Windows.Forms;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Collections.Generic;
+using System.Security.Principal;
+using System.Web.Script.Serialization;
+
+namespace OpenPet {
+    internal static class Checks {
+        static int tests;
+        static void Assert(bool ok,string w){if(!ok)throw new Exception("FAIL: "+w);tests++;}
+        static string executable;
+        static AutoResetEvent got=new AutoResetEvent(false);
+        static Signal latest;
+        static string err="";
+        static void CLI(string args,string body,string expected,string output){
+            latest=null;got.Reset();
+            var psi=new ProcessStartInfo(executable,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            using(var child=Process.Start(psi)){
+                byte[] b=Encoding.UTF8.GetBytes(body);
+                child.StandardInput.BaseStream.Write(b,0,b.Length);child.StandardInput.Close();
+                Assert(child.WaitForExit(3600),"observer timeout");
+                string read=child.StandardOutput.ReadToEnd().Trim(),errors=child.StandardError.ReadToEnd();
+                Assert(child.ExitCode==0 && errors==""&&read==output,args+" stdout/stderr "+read+" | "+errors);
+                Assert(got.WaitOne(1100)&&latest!=null&&latest.State==expected,args+" -> "+expected+" "+err);
+                Assert(!latest.Encode().Contains("SECRET"),"redaction");
+            }
+        }
+        static void Pipes(){
+            Bus.Listen(s=>{latest=s;got.Set();},e=>{err=e;got.Set();});
+            Thread.Sleep(120);
+            foreach(string a in new[]{"codex","claude"}){
+                foreach(string p in new[]{"UserPromptSubmit thinking","PreToolUse working","PostToolUse working","PermissionRequest attention","Interrupt idle","Stop done","SessionEnd idle"}){
+                    var pair=p.Split(' ');
+                    CLI("--hook "+a,"{\"hook_event_name\":\""+pair[0]+"\",\"tool_name\":\"Bash\",\"prompt\":\"SECRET\",\"session_id\":\"SECRET\"}",pair[1],"");
+                }
+            }
+            CLI("--hook claude","{\"hook_event_name\":\"PostToolUseFailure\"}","error","");
+            CLI("--hook claude","{\"hook_event_name\":\"ElicitationResult\"}","grateful","");
+            CLI("--hook antigravity PreInvocation","{\"lastUserInput\":\"SECRET\"}","thinking","{}");
+            CLI("--hook antigravity PreToolUse","{\"toolCall\":{\"name\":\"ask_question\"}}","attention","{}");
+            CLI("--hook antigravity PostToolUse","{\"error\":\"SECRET\"}","error","{}");
+            CLI("--hook antigravity Stop","{\"terminationReason\":\"ERROR\"}","error","{\"decision\":\"stop\"}");
+            CLI("--hook antigravity Stop","{\"fullyIdle\":true}","done","{\"decision\":\"stop\"}");
+            foreach(string s in new[]{"working","thinking","attention","grateful","done","error","idle"})
+                CLI("--event deepseek "+s+" SECRET pwsh","",s,"");
+            Assert(latest.Activity=="4","pwsh");
+            Console.WriteLine("CLI + pipe: OK");
+        }
+        static void Timing(){
+            var f=new Feed();var a=Signal.Direct("codex","attention","a","");var b=Signal.Direct("claude","done","b","");
+            f.Accept(a,1);f.Accept(b,2);
+            Assert(f.Pick(2.5,-1).Value==a,"priority");
+            Assert(f.Pick(3,1).Value==b,"isolation");
+            f.Accept(Signal.Direct("codex","working","a",""),7);
+            Assert(f.Pick(7.5,-1).Shown(7.5)=="grateful","thanks");
+            Assert(f.Pick(9,-1).Shown(9)=="working","back to work");
+            Assert(f.Pick(1808,-1)==null,"timeout");
+            Assert(Signal.Decode("codex|../|error|14")==null,"reject");
+            Console.WriteLine("Sessions: OK");
+        }
+        static void Layers(){
+            Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+            using(var host=new Host(new Options())) {
+                for(int n=0;n<4;n++){
+                    host.Opt.Size=new[]{112,184,268,320}[n];host.Opt.Through=n==0;
+                    using(var pet=new DesktopPet(host,n,n)){
+                        string[] states={"","thinking","working","attention","done","error","sleeping","grateful","walking","jumping","falling","climbing","sitting","dragged","surprised"};
+                        for(int i=0;i<80;i++){
+                            pet.Frame(i*.4,.04,states[i%states.Length],"Codex  ·  Piszę kod…",null);
+                            Assert(pet.LayerError==0,"layer "+n+" Win32 "+pet.LayerError);
+                        }
+                    }
+                }
+            }
+            Console.WriteLine("Layered HWNDs: OK");
+        }
+        static int AlphaEdge(Bitmap b,string edge,int fromRow,int toRow){
+            var bd=b.LockBits(new Rectangle(0,0,b.Width,b.Height),ImageLockMode.ReadOnly,PixelFormat.Format32bppPArgb);
+            int[] p=new int[b.Width*b.Height];
+            try{System.Runtime.InteropServices.Marshal.Copy(bd.Scan0,p,0,p.Length);}finally{b.UnlockBits(bd);}
+            bool reverse=edge=="right"||edge=="bottom";
+            int result=reverse?-1:1000000;
+            for(int y=fromRow;y<Math.Min(toRow,b.Height);y++)for(int x=0;x<b.Width;x++){
+                if(((uint)p[y*b.Width+x]>>24)<128)continue;
+                int n=edge=="left"||edge=="right"?x:y;
+                result=reverse?Math.Max(result,n):Math.Min(result,n);
+            }
+            return result;
+        }
+        static void Movement(){
+            var bounds=new Rectangle(-1820,-287,1703,973);
+            using(var h=new Host(new Options{Bubbles=false,Move=false})){
+                foreach(int n in new[]{112,144,184,224,268,320}){
+                    h.Opt.Size=n;
+                    using(var pet=new DesktopPet(h,0,-1)){
+                        var m=pet.Body;m.Zone=bounds;
+                        double t=0;
+                        foreach(string state in new[]{"","working","thinking","walking","sleeping","attention","grateful","error"}){
+                            for(int k=0;k<8;k++){
+                                t+=.101;m.Tick(t,.1,state,false);pet.DrawAt(t,state,"");
+                                using(var b=pet.Snapshot())Assert(pet.Origin.Y+AlphaEdge(b,"bottom",0,b.Height)==bounds.Bottom-1,"feet "+n+" "+state);
+                            }
+                        }
+                        foreach(bool left in new[]{true,false}){
+                            var p=new Point(left?bounds.Left:bounds.Right-1,bounds.Top+300);
+                            m.Grab(p,t);m.Release(p,t+.3,true,true); t+=.3;
+                            Assert(m.Mode=="climbing"&&m.Left==left,"side grab");
+                            for(int k=0;k<8;k++){
+                                pet.DrawAt(t+k*.101,"","");
+                                using(var b=pet.Snapshot()){
+                                    int contact=pet.Origin.X+AlphaEdge(b,left?"left":"right",pet.HeaderHeight,pet.HeaderHeight+(int)(pet.PixelSide*.39));
+                                    Assert(contact==(left?bounds.Left:bounds.Right-1),"wall "+left+"/"+n+" got "+contact);
+                                }
+                            }
+                            for(int k=0;k<240&&m.Mode=="climbing";k++)m.Tick(t+=.05,.05,"",true);
+                            Assert(m.Mode=="ceiling"&&m.Left!=left,"turn corner");
+                            double x=m.X;
+                            for(int k=0;k<9;k++){
+                                m.Tick(t+=.101,.1,"",true);pet.DrawAt(t,"","");
+                                using(var b=pet.Snapshot())Assert(pet.Origin.Y+AlphaEdge(b,"top",0,b.Height)==bounds.Top,"roof "+n);
+                            }
+                            Assert(left?m.X>x:m.X<x,"moving across top");
+                            for(int k=0;k<680&&m.Attached;k++)m.Tick(t+=.05,.05,"",true);
+                            Assert(m.Airborne,"release at opposite corner");
+                            for(int k=0;k<100&&m.Airborne;k++)m.Tick(t+=.05,.05,"",true);
+                            Assert(m.Y==bounds.Bottom,"land");
+                        }
+                        Point grip=new Point(-985,24);
+                        m.Grab(grip,t);grip.X+=57;m.Pull(grip,t+=.04);
+                        pet.DrawAt(t,"","");
+                        using(var b=pet.Snapshot()){
+                            int pinX=pet.Origin.X+(int)Math.Round(b.Width*.5);
+                            int pinY=pet.Origin.Y+pet.HeaderHeight+(int)Math.Round(Astra.PinY*pet.PixelSide/320.0);
+                            Assert(Math.Abs(pinX-grip.X)<=1&&Math.Abs(pinY-grip.Y)<=1,"collar attached");
+                        }
+                        Assert(m.Angle>0&&m.Angle<=24,"drag inertia");
+                        for(int k=0;k<200;k++)m.Pull(grip,t+=.02);
+                        Assert(Math.Abs(m.Angle)<2,"swing damping");
+                        grip.Y=bounds.Top;m.Release(grip,t+.2,true,true);t+=.2;
+                        Assert(m.Mode=="ceiling","direct top grab");
+                        m.Tick(t+=.03,.03,"attention",true);Assert(!m.Attached,"approval interrupts trip");
+                        m.Grab(grip,t);m.Release(grip,t+.03,true,false);t+=.03;
+                        Assert(m.Airborne&&!m.Dragging,"lost capture");
+                    }
+                }
+            }
+            var frames=new HashSet<int>();
+            for(int i=0;i<28;i++){
+                int id=Astra.FrameId("working",i*.1,true);
+                Assert(id==Astra.FrameId("working",i*.1+.09999,true),"subframe change");
+                frames.Add(id);
+            }
+            Assert(frames.Count==8,"typing cels");
+            Console.WriteLine("Desktop contacts, carry, climb, ceiling, 10 fps: OK");
+        }
+        static void SilentCarry(){
+            var frames=new HashSet<int>();
+            foreach(string state in new[]{"dragged","drag_left","drag_right"}){
+                Assert(Words.ForState(state)=="","no carry dialogue");
+                for(int k=0;k<65;k++){
+                    int cel=Astra.FrameId(state,k*.1,false);
+                    Assert(cel>=64&&cel<=71&&(k<7||cel>=68),"new carry cels and no arm reset");
+                    frames.Add(cel);
+                }
+            }
+            Assert(frames.Count==8,"eight carry frames");
+            using(var h=new Host(new Options{Size=268,Bubbles=true}))
+            using(var pet=new DesktopPet(h,0,0)){
+                var m=pet.Body;
+                int n=m.Side;
+                m.Zone=new Rectangle(0,0,n*5,n*4);m.X=2*n;m.Y=4*n;
+                var grip=new Point(2*n,n);
+                for(int pass=0;pass<2;pass++){
+                    if(pass==1)m.Grab(grip,3);
+                    for(int i=0;i<28;i++){
+                        double t=pass*3+i*.1;
+                        if(pass==1)m.Pull(grip,t);
+                        pet.DrawAt(t,pass==0?"dragged":"working","Codex  ·  Próba");
+                        using(var b=pet.Snapshot()){
+                            int edge=AlphaEdge(b,"top",0,b.Height);
+                            Assert(edge>=pet.HeaderHeight&&edge<pet.HeaderHeight+n/4,"no speech in preview or real pickup");
+                        }
+                    }
+                }
+                m.EndPickupPreview(6,n/2);
+                Assert(m.Dragging,"preview cannot interrupt real pickup");
+            }
+            using(var h=new Host(new Options{Size=184,Bubbles=true}))
+            using(var pet=new DesktopPet(h,0,-1)){
+                pet.Frame(1,.02,"dragged","Próba",null);
+                pet.Frame(2,.02,"","",null);
+                if(pet.Body.Zone.Height>pet.PixelSide*1.7+pet.HeaderHeight){
+                    Assert(pet.Body.Airborne,"preview ends with a fall");
+                    for(int i=1;i<=80;i++)pet.Frame(2+i*.02,.02,"","",null);
+                    Assert(pet.Body.LandedAt>2,"preview lands with dust");
+                }
+                pet.DrawAt(3.7,"working","Codex");
+                using(var b=pet.Snapshot())Assert(AlphaEdge(b,"top",0,b.Height)<pet.HeaderHeight+pet.PixelSide*.2,"regular bubbles still work");
+            }
+            Console.WriteLine("Silent carry and preview: OK");
+        }
+        static void LandingDust(){
+            using(var h=new Host(new Options{Size=320,Bubbles=false}))
+            using(var pet=new DesktopPet(h,0,-1))
+            using(var plain=new DesktopPet(h,0,-1)){
+                var m=pet.Body;
+                int n=m.Side;
+                m.Zone=new Rectangle(0,0,n*4,n*3);
+                double t=0;
+                m.Tick(t+=.02,.02,"working",true);
+                Assert(double.IsNegativeInfinity(m.LandedAt),"no dust while working");
+                var p=new Point(2*n,3*n-1);
+                m.Grab(p,t);m.Release(p,t+=.3,true,true);m.Tick(t+=.02,.02,"",true);
+                Assert(!m.Airborne&&double.IsNegativeInfinity(m.LandedAt),"resting placement");
+                p.Y=3*n-(int)(n*.9);
+                m.Grab(p,t);m.Release(p,t+=.3,false,true);
+                for(int i=0;i<100&&m.Airborne;i++)m.Tick(t+=.02,.02,"working",false);
+                Assert(m.Recovering&&m.LandedAt==t&&m.Impact>0&&m.Impact<.55,"soft landing during reaction");
+                pet.DrawAt(t,"working","Codex");
+                Assert(pet.CurrentArt=="land_flop","agent must not hide a seated impact");
+                p.Y=n/2;
+                m.Grab(p,t);m.Release(p,t+=.3,true,true);
+                Assert(double.IsNegativeInfinity(m.LandedAt),"new pickup cancels recovery");
+                for(int i=0;i<100&&m.Airborne;i++){
+                    m.Tick(t+=.02,.02,"",true);
+                    Assert(m.Mode!="jumping","no late rebound");
+                    if(m.Airborne)Assert(double.IsNegativeInfinity(m.LandedAt)&&m.Y<m.Zone.Bottom,"no early dust");
+                }
+                Assert(m.Recovering&&m.LandedAt==t&&m.Impact==1,"burst on first ground contact");
+                plain.Body.Zone=m.Zone;plain.Body.X=m.X;plain.Body.Y=m.Y;
+                var ids=new HashSet<int>();
+                for(int k=0;k<11;k++){
+                    double age=k*.1;
+                    m.Tick(t+age,k==0?0:.1,"working",false);
+                    pet.DrawAt(t+age,"working","Codex");
+                    plain.DrawAt(t+age,"land_flop","");
+                    Assert(m.Recovering&&pet.CurrentArt=="land_flop"&&m.LandedAt==t,"uninterrupted recovery");
+                    int cel=Astra.FrameId(pet.CurrentArt,age,false);
+                    ids.Add(cel);
+                    Assert(k>=4||cel<76,"dust only in seated pose");
+                    int floor=m.Zone.Bottom-pet.Origin.Y;
+                    using(var puff=pet.Snapshot())
+                    using(var clear=plain.Snapshot()){
+                        Assert(AlphaEdge(puff,"bottom",0,puff.Height)==floor-1,"grounded recovery");
+                        int left=0,right=0;
+                        for(int y=floor-n/10;y<floor;y++)for(int x=0;x<puff.Width;x++){
+                            if(puff.GetPixel(x,y)==clear.GetPixel(x,y))continue;
+                            if(x<puff.Width/2)left++;else right++;
+                        }
+                        if(k<3)Assert(left>0&&right>0,"first-frame dust on both sides");
+                        if(k>=4)Assert(left==0&&right==0,"no dust during stand-up");
+                    }
+                }
+                Assert(ids.Count==8,"eight landing cels");
+                m.Tick(t+1.11,.1,"thinking",true);
+                pet.DrawAt(t+1.11,"thinking","");
+                Assert(!m.Recovering&&pet.CurrentArt=="thinking"&&m.LandedAt==t,"return to work without a second puff");
+            }
+            Console.WriteLine("Landing dust: OK");
+        }
+        static void FastCollisions(){
+            var zone=new Rectangle(-500,-20,840,830);
+            foreach(int speed in new[]{-64000,64000}){
+                var m=new Motion(184,zone,.5,0,1);
+                m.Grab(new Point(-80-speed/100,260),0);
+                m.Release(new Point(-80,260),.01,true,true);
+                double start=m.X;
+                double first=(speed>0?m.Max-start:start-m.Min)/Math.Abs(speed);
+                double second=(m.Max-m.Min)/(.53*Math.Abs(speed));
+                double next=(m.Max-m.Min)/(.53*.53*Math.Abs(speed));
+                double dt=first+second+next*.32;
+                m.Tick(.01+dt,dt,"",true);
+                double expected=(speed>0?m.Min:m.Max)+speed*.53*.53*next*.32;
+                Assert(Math.Abs(m.X-expected)<.01,"two side contacts within one frame");
+                m.Grab(new Point(-80,850),1);
+                m.Release(new Point(-80,210),1.01,true,true);
+                m.Tick(1.09,.08,"",true);
+                Assert(m.Recovering&&m.Y==zone.Bottom&&m.LandedAt==1.09,"ceiling and landing within one frame");
+                m.Grab(new Point(-130,-120),2);
+                m.Release(new Point(-80,520),2.01,true,true);
+                double x=m.X,y=m.Y;
+                m.Tick(2.07,.06,"",true);
+                Assert(m.Recovering&&Math.Abs(m.LandedX-x-5000*(zone.Bottom-y)/64000)<.01,"diagonal throw stops at contact");
+            }
+            Console.WriteLine("Fast collisions: OK");
+        }
+        static void ThrowSpeeds(){
+            var zone=new Rectangle(0,0,20000,10000);
+            var start=new Point(10000,5000);
+            foreach(int size in new[]{112,144,184,224,268,320})
+            foreach(int speed in new[]{2000,8000,-16000,64000})
+            foreach(int events in new[]{1,40}){
+                var m=new Motion(size,zone,.5,0,1);
+                m.Grab(start,0);
+                // A single mouse-up and 1 kHz input should transfer the same velocity.
+                for(int k=1;k<events;k++)
+                    m.Pull(new Point(start.X+speed*k/1000,start.Y-speed*k/2000),.001*k);
+                m.Release(new Point(start.X+speed/25,start.Y-speed/50),.04,events>1,true);
+                double x=m.X,y=m.Y;
+                m.Tick(.05,.01,"",events>1);
+                Assert(Math.Abs(m.X-x-speed*.01)<.001,"uncapped flick: "+speed+" px/s, size "+size);
+                Assert(Math.Abs(m.Y-y+speed*.005)<1,"vertical flick without clipping");
+            }
+            var test=new Motion(184,zone,.5,0,1);
+            var edge=new Point(zone.Right-1,5000);
+            test.Grab(new Point(edge.X-320,edge.Y),0);
+            test.Release(edge,.02,true,true);
+            Assert(test.Airborne&&!test.Attached,"fast edge release is a throw");
+            test.Grab(new Point(edge.X-320,edge.Y),1);
+            test.Pull(edge,1.02);
+            test.Release(edge,1.14,true,true);
+            Assert(test.Mode=="climbing","holding after a flick catches the edge");
+            test.Grab(start,2);
+            test.Release(new Point(start.X+320,start.Y),2.02,true,false);
+            double oldX=test.X;
+            test.Tick(2.03,.01,"",true);
+            Assert(test.X==oldX,"lost mouse capture clears velocity");
+            test.Grab(start,3);
+            test.Pull(new Point(start.X+40,start.Y),3.02);
+            test.Release(new Point(start.X+80,start.Y),3.02,true,true);
+            oldX=test.X;
+            test.Tick(3.03,.01,"",true);
+            Assert(Math.Abs(test.X-oldX-40)<.001,"coalesced final input");
+            Console.WriteLine("Uncapped throws: OK");
+        }
+        static void Assets(string dir){
+            var png=Path.Combine(dir,"a.png");
+            using(var b=new Bitmap(128,128))using(var g=Graphics.FromImage(b)){
+                Palette.Mark(g,28,28,72);b.Save(png,ImageFormat.Png);
+            }
+            string json="{\"format\":\"thatpet-pack/1\",\"name\":\"Tester\",\"id\":\"demo\",\"floor\":0.955,\"canvas\":128,\"poses\":{\"stand\":{\"file\":\"a.png\"}},\"animations\":{\"idle\":{\"frames\":[[\"stand\",200],[\"stand\",300]],\"loop\":true,\"xfade\":80,\"fx\":[\"breathe\"]},\"working\":{\"frames\":[[\"stand\",245]],\"next\":\"idle\"}}}";
+            string file=Path.Combine(dir,"pack.json"); File.WriteAllText(file,json);
+            using(var pack=Pack.Read(file))using(var one=Pack.Read(png))using(var b=new Bitmap(320,320))using(var g=Graphics.FromImage(b)){
+                pack.Paint(g,"working",1,false);
+                Assert(b.GetPixel(160,160).A>80&&b.GetPixel(0,0).A==0,"pack and alpha");
+                one.Paint(g,"idle",2,false);Assert(one.IsPng,"PNG");
+            }
+            foreach(string malformed in new[]{json.Replace("a.png","../a.png"),json.Replace("\"stand\",200","\"no\",200"),json.Replace("200","0"),json.Replace("128","333")}){
+                File.WriteAllText(file,malformed);
+                bool threw=false;
+                try {using(var ignored=Pack.Read(file)){} }catch{threw=true;}
+                Assert(threw,"reject malformed");
+            }
+            Console.WriteLine("Import: OK");
+        }
+        static void Files(string local){
+            Environment.SetEnvironmentVariable("CODEX_HOME",local);Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR",local);
+            foreach(string a in Signal.Agents){
+                bool native=a=="codex"||a=="claude";
+                string f=native?CodingHooks.ConfigPath(a):Path.Combine(local,a=="deepseek"?"patch.yml":"agy.json");
+                bool yaml=a=="deepseek";
+                string orig=yaml?"# my profile\n[]\n":"{\"preserved\": {\"demo\": 25}}";
+                File.WriteAllText(f,orig);
+                Action<bool> set=add=>{
+                    if(native){if(add)CodingHooks.Connect(a,executable);else CodingHooks.Disconnect(a,executable);}
+                    else OtherHooks.Change(a,executable,add,f);
+                };
+                set(true);string config=File.ReadAllText(f);set(true);
+                Assert(config==File.ReadAllText(f),a+" idempotency");
+                Assert(native?CodingHooks.IsInstalled(a):OtherHooks.ReadTarget(a,f)!=null,a+" configured");
+                set(false);
+                string after=File.ReadAllText(f);
+                Assert(after.Contains(yaml?"# my profile":"preserved")&&!after.Contains("openpet-desktop")&&!after.Contains("OpenPet.exe"),a+" disconnect");
+                Assert(Directory.GetFiles(local,Path.GetFileName(f)+".openpet-*.bak").Length>=1,a+" backup");
+            }
+            Console.WriteLine("4 isolated integrations: OK");
+        }
+        [STAThread] public static int Main(string[] args) {
+            try{
+                Environment.SetEnvironmentVariable("OPENPET_TEST_CHANNEL",Guid.NewGuid().ToString("N"));
+                if(args.Length<2)throw new Exception("Specify the OpenPet.exe and a new test folder.");
+                executable=Path.GetFullPath(args[0]); string dir=Path.GetFullPath(args[1]);
+                if(!File.Exists(executable)||Directory.Exists(dir))throw new Exception("Expected existing EXE and new folder");
+                Directory.CreateDirectory(dir);
+                Timing(); Files(dir);Assets(dir); Pipes(); Layers(); Movement(); SilentCarry(); LandingDust(); ThrowSpeeds(); FastCollisions();
+                Console.WriteLine("PASS: "+tests+" assertions");
+                return 0;
+            }catch(Exception e){Console.WriteLine(e);return 1;}
+        }
+    }
+}

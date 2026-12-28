@@ -1,0 +1,196 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Pipes;
+using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Threading;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace OpenPet
+{
+    // Only bounded IDs and enums cross this boundary. No prompts, args, outputs, paths or model responses.
+    internal sealed class Signal
+    {
+        internal readonly string Agent, Session, State, Activity;
+        internal readonly long Stamp;
+        internal static readonly string[] Agents = { "codex", "claude", "antigravity", "deepseek" };
+        internal static readonly string[] Titles = { "Codex", "Claude Code", "Antigravity", "DeepSeek Harness" };
+        internal static readonly string[] States = { "idle","thinking","working","attention","grateful","done","error","surprised" };
+        internal static readonly string[] Work = { "Pracuję…", "Piszę kod…", "Czytam pliki…", "Szukam…", "Wykonuję polecenie…", "Uruchamiam testy…" };
+        internal int AgentIndex { get { return Array.IndexOf(Agents,Agent); } }
+        internal string Title { get { return AgentIndex < 0 ? "OpenPet" : Titles[AgentIndex]; } }
+        internal string Caption
+        {
+            get {
+                switch (State) {
+                    case "thinking": return "Myślę…";
+                    case "working": return Work[int.Parse(Activity)];
+                    case "attention": return "Potrzebuję Cię!";
+                    case "grateful": return "Dzięki!";
+                    case "done": return "Gotowe!";
+                    case "error": return "Coś poszło nie tak";
+                    case "surprised": return "Niespodzianka!";
+                    default: return "Odpoczywam";
+                }
+            }
+        }
+        internal Signal(string agent,string id,string state,string activity) {
+            Agent=agent; Session=id; State=state; Activity=activity; Stamp=Stopwatch.GetTimestamp();
+        }
+        internal string Encode() { return Agent+"|"+Session+"|"+State+"|"+Activity; }
+        internal static Signal Decode(string text) {
+            if (text=="open") return new Signal("ui","","open","0");
+            var a=text.Split('|');
+            if (a.Length!=4 || Array.IndexOf(Agents,a[0])<0 || Array.IndexOf(States,a[2])<0 || a[1].Length!=16 || a[3].Length!=1 || a[3][0]<'0' || a[3][0]-'0'>=Work.Length) return null;
+            foreach(char c in a[1]) if(!Uri.IsHexDigit(c)) return null;
+            return new Signal(a[0],a[1],a[2],a[3]);
+        }
+        static string Tag(string id) {
+            // Non-persistent correlation token; no session identifier is sent to the desktop.
+            unchecked { ulong x=14695981039346656037UL;
+                foreach(char c in id) x=(x^c)*1099511628211UL;
+                return x.ToString("x16");
+            }
+        }
+        static string Tool(string name) {
+            string s=name.ToLowerInvariant();
+            if(s.Contains("test")) return "5";
+            if(s.Contains("edit")||s.Contains("write")||s.Contains("patch")||s.Contains("replace")) return "1";
+            if(s.Contains("read")||s.Contains("view")||s.Contains("list")||s.Contains("open_file")) return "2";
+            if(s.Contains("search")||s.Contains("fetch")||s.Contains("grep")||s.Contains("find")||s.Contains("browse")) return "3";
+            if(s.Contains("exec")||s.Contains("shell")||s.Contains("pwsh")||s.Contains("bash")||s.Contains("command")||s.Contains("terminal")) return "4";
+            return "0";
+        }
+        static string Field(IDictionary<string,object> d,params string[] keys) {
+            object obj;
+            if (d!=null) foreach(string k in keys)
+                if (d.TryGetValue(k,out obj) && obj is string && ((string)obj).Length!=0) return (string)obj;
+            return "";
+        }
+        internal static Signal Direct(string a,string state,string id,string tool) {
+            if (Array.IndexOf(Agents,a)<0 || Array.IndexOf(States,state)<0) return null;
+            return new Signal(a,Tag(id),state,Tool(tool));
+        }
+        internal static Signal Parse(string agent,string json,ref string evt) {
+            var js = new JavaScriptSerializer {MaxJsonLength=4194304, RecursionLimit=70};
+            IDictionary<string,object> data = null;
+            if(!string.IsNullOrWhiteSpace(json)) {
+                try { data=js.DeserializeObject(json) as IDictionary<string,object>; } catch(Exception) { if(evt=="") return null; }
+            }
+            if(evt=="") evt=Field(data,"hook_event_name","hookEventName","event");
+            string sess=Field(data,"session_id","sessionId","conversationId");
+            string name=Field(data,"tool_name","toolName");
+            object call;
+            if (data!=null && data.TryGetValue("toolCall",out call)) name=Field(call as IDictionary<string,object>,"name");
+            string state;
+            switch(evt) {
+                case "UserPromptSubmit": case "PreInvocation": case "PreCompact": state="thinking"; break;
+                case "PreToolUse":
+                    var t=name.ToLowerInvariant();
+                    state=t=="ask_question"||t=="askuserquestion"||t=="request_user_input"||t=="request_user_input_async"||t=="exitplanmode" ? "attention":"working"; break;
+                case "PostToolUse":
+                    state=(Field(data,"error").Length>0 || (data!=null && data.TryGetValue("tool_response",out call) && IsFailure(call)))?"error":"working";
+                    break;
+                case "Elicitation": case "PermissionRequest": state="attention";break;
+                case "Notification": if (Field(data,"notification_type")!="permission_prompt") return null; state="attention";break;
+                case "ElicitationResult": state=Field(data,"action")=="cancel"?"idle":"grateful";break;
+                case "PostToolUseFailure": case "StopFailure": state="error";break;
+                case "Stop":
+                    string reason=Field(data,"terminationReason");
+                    if(reason=="USER_CANCELED") state="idle";
+                    else if(reason=="ERROR"||Field(data,"error").Length>0) state="error";
+                    else if(data!=null && data.TryGetValue("fullyIdle",out call) && false.Equals(call)) state="working";
+                    else state="done";
+                    break;
+                case "SessionEnd": case "Interrupt": state="idle";break;
+                default: return null;
+            }
+            return Direct(agent,state,sess,name);
+        }
+        static bool IsFailure(object response) {
+            var o=response as IDictionary<string,object>; object b;
+            return o!=null && ((o.TryGetValue("is_error",out b)&&true.Equals(b)) || (o.TryGetValue("success",out b)&&false.Equals(b)));
+        }
+    }
+
+    internal static class Bus
+    {
+        static string Channel(){
+            Guid probe;
+            string channel="OpenPet.v1."+WindowsIdentity.GetCurrent().User.Value+"."+Process.GetCurrentProcess().SessionId;
+            return Guid.TryParse(Environment.GetEnvironmentVariable("OPENPET_TEST_CHANNEL"),out probe) ? channel+".qa."+probe.ToString("N") : channel;
+        }
+        internal static readonly string Name=Channel();
+        internal static bool Send(string data) {
+            try {
+                using(var pipe=new NamedPipeClientStream(".",Name,PipeDirection.Out,PipeOptions.None,TokenImpersonationLevel.Identification)) {
+                    pipe.Connect(200);
+                    byte[] b=Encoding.ASCII.GetBytes(data);
+                    pipe.Write(b,0,b.Length);
+                }
+                return true;
+            } catch(Exception) {return false;}
+        }
+        internal static void Listen(Action<Signal> receive,Action<string> failed) {
+            Thread thread = new Thread(delegate() {
+                try {
+                    var security=new PipeSecurity();
+                    security.SetAccessRuleProtection(true,false);
+                    security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid,null),PipeAccessRights.FullControl,AccessControlType.Deny));
+                    security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User,PipeAccessRights.FullControl,AccessControlType.Allow));
+                    using (var pipe=new NamedPipeServerStream(Name, PipeDirection.In,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,1024,1024,security)) {
+                        byte[] buf = new byte[128];
+                        while(true) {
+                            pipe.WaitForConnection();
+                            try {
+                                int pos=0;
+                                while(pos<buf.Length) {
+                                    IAsyncResult pending=pipe.BeginRead(buf,pos,buf.Length-pos,null,null);
+                                    using (var ev=pending.AsyncWaitHandle) {
+                                        if(!ev.WaitOne(900)) break;
+                                        int n=pipe.EndRead(pending);
+                                        if(n==0) break;
+                                        pos+=n;
+                                    }
+                                }
+                                Signal msg=Signal.Decode(Encoding.ASCII.GetString(buf,0,pos));
+                                if(msg!=null) receive(msg);
+                            } catch(IOException) {} finally {pipe.Disconnect();}
+                        }
+                    }
+                } catch(Exception e) {failed(e.Message);}
+            });
+            thread.IsBackground=true; thread.Name="OpenPet local events"; thread.Start();
+        }
+        internal static int Command(string[] args) {
+            if(args.Length<2) return 2;
+            if(args[0]=="--event") {
+                if(args.Length<3) return 2;
+                Signal ev=Signal.Direct(args[1],args[2],args.Length>3?args[3]:"",args.Length>4?args[4]:"");
+                return ev==null?2:Send(ev.Encode())?0:3;
+            }
+            if(args[0]!="--hook" || Array.IndexOf(Signal.Agents,args[1])<0) return 2;
+            string agent=args[1], evt=args.Length>2?args[2]:"";
+            try {
+                StringBuilder body=new StringBuilder(); char[] block=new char[4096];
+                using(var input = new StreamReader(Console.OpenStandardInput(),Encoding.UTF8,true)) {
+                    int n; while((n=input.Read(block,0,block.Length))>0) {
+                        if(body.Length+n<=4194304) body.Append(block,0,n);
+                    }
+                }
+                Signal s=Signal.Parse(agent,body.ToString(),ref evt);
+                if(s!=null) Send(s.Encode());
+            } catch(Exception) { /* Observers must not break a tool. */ }
+            if(agent=="antigravity") {
+                try {
+                    byte[] json=Encoding.ASCII.GetBytes(evt=="Stop"?"{\"decision\":\"stop\"}\n":"{}\n");
+                    using(Stream output=Console.OpenStandardOutput()) {output.Write(json,0,json.Length);output.Flush();}
+                } catch(Exception) {}
+            }
+            return 0;
+        }
+    }
+}
