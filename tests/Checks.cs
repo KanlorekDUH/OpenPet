@@ -138,7 +138,7 @@ namespace OpenPet {
                         pet.DrawAt(t,"");
                         using(var b=pet.Snapshot()){
                             int pinX=pet.Origin.X+(int)Math.Round(b.Width*.5);
-                            int pinY=pet.Origin.Y+pet.HeaderHeight+(int)Math.Round(Astra.PinY*pet.PixelSide/320.0);
+                            int pinY=pet.Origin.Y+pet.HeaderHeight+(int)Math.Round(SpriteSet.PinY*pet.PixelSide/320.0);
                             Assert(Math.Abs(pinX-grip.X)<=1&&Math.Abs(pinY-grip.Y)<=1,"collar attached");
                         }
                         Assert(m.Angle>0&&m.Angle<=24,"drag inertia");
@@ -154,23 +154,24 @@ namespace OpenPet {
             }
             var frames=new HashSet<int>();
             for(int i=0;i<28;i++){
-                int id=Astra.FrameId("working",i*.25,true);
-                Assert(id==Astra.FrameId("working",i*.25+.24999,true),"subframe change");
+                int id=PetArt.Character(0).Select("working",i*.25,true);
+                Assert(id==PetArt.Character(0).Select("working",i*.25+.24999,true),"subframe change");
                 frames.Add(id);
             }
-            Assert(frames.Count==5&&Astra.Rate==4,"typing at four fps");
+            Assert(frames.Count==5&&SpriteSet.Rate==4,"typing at four fps");
             Console.WriteLine("Desktop contacts, carry, climb, ceiling, 4 fps: OK");
         }
         static void SilentCarry(){
             var frames=new HashSet<int>();
             foreach(string state in new[]{"dragged","drag_left","drag_right"}){
                 for(int k=0;k<65;k++){
-                    int cel=Astra.FrameId(state,k*.25,false);
-                    Assert(cel>=28&&cel<=31&&(k<2||cel>=29),"new carry cels and no arm reset");
+                    int cel=PetArt.Character(0).Select(state,k*.25,false);
+                    bool folding=PetArt.BuiltIn(0)==1&&k<3&&(cel==53||cel==54);
+                    Assert(folding||(cel>=28&&cel<=31&&(k<2||cel>=29)),"carry cels and no arm reset");
                     frames.Add(cel);
                 }
             }
-            Assert(frames.Count==4,"four carry frames");
+            Assert(frames.Count==(PetArt.BuiltIn(0)==1?6:4),"distinct pickup frames");
             using(var h=new Host(new Options{Size=268}))
             using(var pet=new DesktopPet(h,0,0)){
                 var m=pet.Body;
@@ -242,7 +243,7 @@ namespace OpenPet {
                     pet.DrawAt(t+age,"working");
                     plain.DrawAt(t+age,"land_flop");
                     Assert(m.Recovering&&pet.CurrentArt=="land_flop"&&m.LandedAt==t,"uninterrupted recovery");
-                    int cel=Astra.FrameId(pet.CurrentArt,age,false);
+                    int cel=PetArt.Character(0).Select(pet.CurrentArt,age,false);
                     ids.Add(cel);
                     Assert(cel==(k<3?26:27),"only seated poses at impact");
                     int floor=m.Zone.Bottom-pet.Origin.Y;
@@ -316,8 +317,13 @@ namespace OpenPet {
                         }
                     }
                 }
-                CheckLoop(pet,"working",1,16,new RectangleF(135,136,54,29),new RectangleF(104,210,72,48));
-                CheckLoop(pet,"idle",6,24,new RectangleF(136,53,48,25),RectangleF.Empty);
+                if(PetArt.BuiltIn(0)==1){
+                    CheckLoop(pet,"working",1,16,new RectangleF(133,135,58,32),new RectangleF(103,210,78,50));
+                    CheckLoop(pet,"idle",6,24,new RectangleF(134,53,56,40),RectangleF.Empty);
+                }else{
+                    CheckLoop(pet,"working",1,16,new RectangleF(135,136,54,29),new RectangleF(104,210,72,48));
+                    CheckLoop(pet,"idle",6,24,new RectangleF(136,53,48,25),RectangleF.Empty);
+                }
             }
         }
         static void CheckLoop(DesktopPet pet,string state,double start,int length,RectangleF eyes,RectangleF hand){
@@ -383,6 +389,59 @@ namespace OpenPet {
             Assert(Math.Abs(test.X-oldX-40)<.001,"coalesced final input");
             Console.WriteLine("Uncapped throws: OK");
         }
+        static void CharacterProfiles(string dir){
+            var json=new JavaScriptSerializer();
+            var old=json.Deserialize<Options>("{\"Size\":224,\"Character\":1}");
+            PetArt.Load(old);
+            Assert(PetArt.Names[1]=="Astra 6"&&PetArt.Names[2]=="Gemini 4","profile defaults");
+            string picture=Path.Combine(dir,"a.png");
+            old.Packs[3]=picture;
+            PetArt.Load(old);
+            PetArt.Select(old,0,1);
+            PetArt.Select(old,2,0);
+            old.Party=true;
+            var saved=json.Serialize(old);
+            PetArt.Free();
+            var restored=json.Deserialize<Options>(saved);
+            PetArt.Load(restored);
+            Assert(restored.Party&&restored.Character==1&&restored.Size==224,"team preferences preserved");
+            Assert(PetArt.Names[0]=="Gemini 4"&&PetArt.Names[1]=="Astra 6"&&PetArt.Names[2]=="Astra 6","profile choices survive restart");
+            Assert(PetArt.Slots[3]!=null&&PetArt.Slots[3].IsPng&&restored.Packs[3]==picture,"custom slot preserved");
+            PetArt.Select(restored,3,1);
+            Assert(PetArt.Slots[3]==null&&PetArt.Names[3]=="Gemini 4"&&File.Exists(picture),"switching never modifies the imported file");
+            restored.BuiltIns[0]="unavailable";
+            PetArt.Load(restored);
+            Assert(PetArt.Names[0]=="Astra 6"&&PetArt.Names[3]=="Gemini 4","unknown id falls back locally");
+            using(var h=new Host(restored))
+            using(var panel=new PanelWindow(h))
+            using(var canvas=new Bitmap(828,600))
+            using(var g=Graphics.FromImage(canvas)){
+                panel.Draw(g,0,1);
+                Assert(canvas.GetPixel(640,184).A>0,"built-in picker renders");
+            }
+            Assert(PetArt.Character(3).Select("done",3,false)==15,"Gemini holds a victory sign");
+            for(int id=0;id<PetArt.Ids.Length;id++){
+                PetArt.Select(restored,0,id);
+                var seen=new HashSet<int>();
+                using(var b=new Bitmap(320,320))
+                using(var g=Graphics.FromImage(b))
+                foreach(string state in new[]{"idle","working","sleeping","thinking","sitting","falling","land_flop","dragged","error","done","attention","grateful","walking","climbing","ceiling","surprised"})
+                foreach(bool left in new[]{true,false})
+                for(int k=0;k<32;k++){
+                    var t=k*.25;
+                    int cel=PetArt.Character(0).Select(state,t,left);
+                    if(!seen.Add(cel))continue;
+                    g.Clear(Color.Transparent);PetArt.Draw(g,0,state,t,left);
+                    int top=AlphaEdge(b,"top",0,b.Height);
+                    int bottom=AlphaEdge(b,"bottom",0,b.Height);
+                    Assert(top>0&&bottom<319&&bottom-top>165,"visible, unclipped "+PetArt.Names[0]+" "+state+" "+cel);
+                    Assert(AlphaEdge(b,"left",0,320)>0&&AlphaEdge(b,"right",0,320)<319,"horizontal clearance");
+                }
+                Assert(seen.Count>=48,"full built-in state coverage");
+                Console.WriteLine(PetArt.Names[0]+": "+seen.Count+" distinct cels");
+            }
+            PetArt.Free();
+        }
         static void Assets(string dir){
             var png=Path.Combine(dir,"a.png");
             using(var b=new Bitmap(128,128))using(var g=Graphics.FromImage(b)){
@@ -432,7 +491,16 @@ namespace OpenPet {
                 executable=Path.GetFullPath(args[0]); string dir=Path.GetFullPath(args[1]);
                 if(!File.Exists(executable)||Directory.Exists(dir))throw new Exception("Expected existing EXE and new folder");
                 Directory.CreateDirectory(dir);
-                Timing(); QuietEvents.Check(Assert); Files(dir);Assets(dir); Pipes(); Layers(); QuietMotion.Check(Assert); Movement(); SilentCarry(); Artwork(); LandingDust(); ThrowSpeeds(); FastCollisions();
+                Timing(); QuietEvents.Check(Assert); Files(dir);Assets(dir); Pipes(); Layers(); QuietMotion.Check(Assert);
+                CharacterProfiles(dir);
+                var settings=new Options();
+                for(int id=0;id<PetArt.Ids.Length;id++){
+                    PetArt.Select(settings,0,id);
+                    Console.WriteLine(PetArt.Names[0]);
+                    Movement(); SilentCarry(); Artwork(); LandingDust();
+                }
+                PetArt.Free();
+                ThrowSpeeds(); FastCollisions();
                 Console.WriteLine("PASS: "+tests+" assertions");
                 return 0;
             }catch(Exception e){Console.WriteLine(e);return 1;}

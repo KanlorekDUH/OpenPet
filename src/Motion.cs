@@ -89,7 +89,7 @@ namespace OpenPet
             double carry=intentional?Clamp((.08-(now-lastPull))/.06,0,1):0;
             vx*=carry;vy*=carry;
             double a=Angle*Math.PI/180;
-            double extension=(305-Astra.PinY)*Side/320;
+            double extension=(305-SpriteSet.PinY)*Side/320;
             X=Clamp(point.X-Math.Sin(a)*extension,Min,Max);
             Y=Clamp(point.Y+Math.Cos(a)*extension,TopLimit,Zone.Bottom);
             Angle=0;spin=0;
@@ -198,7 +198,7 @@ namespace OpenPet
                 // The first seated drawing and its dust share a single clock.
                 LandedAt=now;LandedX=X;
                 Impact=(float)Clamp(impact/4.5,.2,1);
-                Begin("land_flop",now,Astra.LandingDuration);
+                Begin("land_flop",now,SpriteSet.LandingDuration);
             }else{
                 // Placing her gently or completing a voluntary hop is not a fall.
                 Begin("land_good",now,.45);
@@ -223,7 +223,7 @@ namespace OpenPet
             } else if(Mode=="ceiling"){
                 Y=TopLimit;
                 // Pause on each supporting hand; move mostly while transferring weight.
-                double omega=2*Math.PI/(3.0/Astra.Rate);
+                double omega=2*Math.PI/(3.0/SpriteSet.Rate);
                 double distance=dt+.88*(Math.Sin(omega*(roofTime+dt))-Math.Sin(omega*roofTime))/omega;
                 roofTime+=dt;
                 X+=(Left?-1:1)*Math.Max(Side*.417,Zone.Width/22.0)*distance;

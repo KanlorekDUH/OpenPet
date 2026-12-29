@@ -48,6 +48,8 @@ namespace OpenPet
     public sealed class Options
     {
         public int Character=0, Size=184, Monitor=0;
+        internal static string[] DefaultCast(){return new[]{"astra6","astra6","gemini4","astra6"};}
+        public string[] BuiltIns=DefaultCast();
         public string[] Packs=new string[4];
         public bool Party=false, Move=true, Sound=false, Through=false, Top=true, Eco=false;
         public double Home=0.82;
@@ -332,7 +334,12 @@ namespace OpenPet
             }
         }
         internal void ShowPets(bool show){Hidden=!show;foreach(var p in pets)if(show)p.Show();else p.Hide();if(Panel!=null) Panel.Invalidate();}
-        internal void Choose(int n) {Opt.Character=n;Opt.Party=false;Change(true);ShowPets(true);}
+        internal void ChooseBuiltIn(int slot,int id){
+            CancelDemo();
+            PetArt.Select(Opt,slot,id);
+            Change(false);ShowPets(true);
+        }
+        internal void Choose(int n) {CancelDemo();Opt.Character=n;Opt.Party=false;Change(true);ShowPets(true);}
         internal void Menu(){
             if(flyout!=null) flyout.Dispose();
             var m=flyout=new ContextMenuStrip {Font=new Font("Segoe UI",10f),ShowImageMargin=false, ShowCheckMargin=true};
@@ -376,7 +383,7 @@ namespace OpenPet
             if(flyout!=null)flyout.Dispose();
             if(Panel!=null)Panel.Dispose();
             foreach(var p in pets) p.Dispose();
-            PetArt.Free();Astra.Close();dispatcher.Dispose();
+            PetArt.Free();dispatcher.Dispose();
             base.ExitThreadCore();
         }
     }

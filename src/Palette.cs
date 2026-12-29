@@ -70,7 +70,7 @@ namespace OpenPet
         internal static void Sprite(Graphics g,int id, string pose,double time,float x,float y,float wh,bool left){
             var save=g.Save();g.TranslateTransform(x,y);g.ScaleTransform(wh/320f,wh/320f);
             using(var b=new SolidBrush(Color.FromArgb(70,6,8,19)))g.FillEllipse(b,68,294,184,15);
-            PetArt.Draw(g,id,pose,time,left,Astra.Carried(pose)?(float)(13*Math.Sin(5*time)*Math.Exp(-.5*time)):0);DesktopPet.Sparks(g,pose,time,id);
+            PetArt.Draw(g,id,pose,time,left,SpriteSet.Carried(pose)?(float)(13*Math.Sin(5*time)*Math.Exp(-.5*time)):0);DesktopPet.Sparks(g,pose,time,id);
             g.Restore(save);
         }
     }

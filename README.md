@@ -1,8 +1,9 @@
-# OpenPet 0.2.3
+# OpenPet 0.3.0
 
-OpenPet is a Windows desktop companion. Astra 6 types on her laptop while a
-coding agent works, waves when it needs your attention, and celebrates when
-it finishes. You can also use OpenPet without connecting an agent.
+OpenPet is a Windows desktop companion. Choose **Astra 6** or **Gemini 4**.
+Both type on a laptop during file edits, wave when a coding agent needs you,
+and celebrate when the task finishes. You can also use OpenPet offline
+without connecting an agent.
 
 ## Build and run
 
@@ -15,31 +16,41 @@ root and run:
 ```
 
 The build uses the C# compiler included with .NET Framework. Only
-`OpenPet.exe` is needed to run the built-in character. To update an existing
+`OpenPet.exe` is needed to run both built-in characters. To update an existing
 installation, right-click the tray icon, choose **Exit OpenPet**, and replace
 the executable in its original folder.
 
+## Choose a character
+
+1. Open **Characters** and select a profile, such as **Codex**.
+2. Select **Gemini 4** or **Astra 6** above the profiles. The choice is saved
+   for that profile. Use **Play animations** to preview the character.
+3. With **Team mode** off, your chosen character responds to every connected
+   agent. Turn it on to assign a different character to each agent. Gemini 4
+   is the initial character for Antigravity, not a separate agent integration.
+
+Use **Load PNG or pack…** for custom artwork. Switching back to a built-in
+character removes the link for that profile, not the original file.
+
 ## Desktop controls
 
-- **Drag and release** to drop Astra. Release during a flick to throw her.
+- **Drag and release** to drop your companion. Release during a flick to throw her.
   She lands with a puff of dust, sits for a moment, then pops back up.
-- **Pause at the left, right, or top edge** before releasing. Astra will
+- **Pause at the left, right, or top edge** before releasing. Your pet will
   climb the side of the screen or swing across the top.
-- Open **Characters** to preview reactions or load a local PNG or character
-  pack. Imported files stay in their original location.
 - Open **Settings** to choose a size and monitor or turn on click-through.
   The tray icon still opens the panel when click-through is on.
 
-Astra's poses change at **4 fps** while desktop movement runs independently.
+Both characters change poses at **4 fps** while desktop movement runs independently.
 The build embeds the illustrated PNG sheets in `src`. The typing loop keeps
-the screen, hair, shirt and starry skirt pixel-stable between keystrokes.
-Astra reacts with gestures, not speech bubbles. The floating **Zzz** appears
+the screen, hair and outfit pixel-stable between keystrokes.
+Both characters use gestures, not speech bubbles. The floating **Zzz** appears
 during naps.
 
-## When Astra reacts
+## When characters react
 
 - File edits and writes that last at least 250 ms can bring out the laptop.
-  Reads, searches, shell commands and tests keep Astra thinking. Tool names
+  Reads, searches, shell commands and tests use the thinking pose. Tool names
   are classified without inspecting shell commands or file contents.
 - After a stop signal, OpenPet waits 900 ms for work to resume before playing
   confetti or a completion sound. A cancellation clears the pending reaction.

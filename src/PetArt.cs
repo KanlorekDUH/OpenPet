@@ -11,29 +11,57 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace OpenPet
 {
-    // Apart from the embedded Astra sheets, a source is either a selected PNG or
+    // Apart from the built-in sheets, a source is either a selected PNG or
     // an ordinary, local, image-only manifest. No scripts, shell or web resources.
     internal static class PetArt
     {
+        // Profiles are agent slots, not character IDs. Store stable IDs so new
+        // characters can be added without invalidating older preferences.
+        internal static readonly string[] Ids={"astra6","gemini4"};
+        internal static readonly string[] Titles={"Astra 6","Gemini 4"};
+        static readonly SpriteSet[] Cast={new Astra(),new Gemini()};
+        static readonly int[] Chosen=new int[4];
         internal static readonly string[] Names={"Astra 6","Astra 6","Astra 6","Astra 6"};
         internal static readonly Pack[] Slots=new Pack[4];
         internal static readonly string[] Errors=new string[4];
         internal static void Load(Options settings) {
             if(settings.Packs==null||settings.Packs.Length!=4)settings.Packs=new string[4];
-            for(int i=0;i<4;i++) if(!String.IsNullOrEmpty(settings.Packs[i])){
-                try{Replace(i,settings.Packs[i]);} catch(Exception e) {Errors[i]=e.Message;}
+            if(settings.BuiltIns==null||settings.BuiltIns.Length!=4)settings.BuiltIns=Options.DefaultCast();
+            for(int i=0;i<4;i++){
+                int id=Array.IndexOf(Ids,settings.BuiltIns[i]);
+                Chosen[i]=Math.Max(id,0);
+                settings.BuiltIns[i]=Ids[Chosen[i]];
+                Replace(i,null);
+                if(!String.IsNullOrEmpty(settings.Packs[i])){
+                    try{Replace(i,settings.Packs[i]);}catch(Exception e){Errors[i]=e.Message;}
+                }
             }
+        }
+        internal static int BuiltIn(int slot){return Chosen[slot];}
+        internal static SpriteSet Character(int slot){return Cast[Chosen[slot]];}
+        internal static void Select(Options settings,int slot,int id){
+            if(id<0||id>=Cast.Length)throw new ArgumentOutOfRangeException("id");
+            Chosen[slot]=id;
+            settings.BuiltIns[slot]=Ids[id];
+            settings.Packs[slot]=null;
+            Replace(slot,null);
+        }
+        internal static void Portrait(Graphics g,int id){
+            Cast[id].Draw(g,"idle",0,false);
         }
         internal static void Replace(int slot,string file) {
             var next=String.IsNullOrEmpty(file)?null:Pack.Read(file);
             if(Slots[slot]!=null)Slots[slot].Dispose();
-            Slots[slot]=next;Names[slot]=next==null?"Astra 6":next.Name;Errors[slot]=null;
+            Slots[slot]=next;Names[slot]=next==null?Titles[Chosen[slot]]:next.Name;Errors[slot]=null;
         }
-        internal static void Free(){for(int i=0;i<4;i++)Replace(i,null);}
+        internal static void Free(){
+            for(int i=0;i<4;i++){Chosen[i]=0;Replace(i,null);}
+            foreach(var character in Cast)character.Close();
+        }
         internal static void Draw(Graphics g,int id,string state,double seconds,bool faceLeft,float swing=0) {
             var keep=g.Save();
             if(Slots[id]!=null) Slots[id].Paint(g,state,seconds,faceLeft);
-            else Astra.Draw(g,state,seconds,faceLeft,swing);
+            else Character(id).Draw(g,state,seconds,faceLeft,swing);
             g.Restore(keep);
         }
     }

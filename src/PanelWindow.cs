@@ -134,9 +134,32 @@ namespace OpenPet
         string lastPreview="";
         double startPose;
         int view;
+        void CharacterCard(int slot,int id,Rectangle r){
+            bool chosen=PetArt.Slots[slot]==null&&PetArt.Errors[slot]==null&&PetArt.BuiltIn(slot)==id;
+            bool hit=HitArea(r,()=>{
+                if(!chosen){host.ChooseBuiltIn(slot,id);lastPreview="";}
+            });
+            Color accent=id==1?Palette.Blue:Palette.Lilac;
+            Box(r,chosen?Palette.Dark[id==1?3:1]:hit?line:card,12);
+            Outline(r,chosen?accent:hit?dim:line,12,chosen?1.6f:1);
+            int x=r.X+32,y=r.Y+r.Height/2;
+            Palette.Dot(g,Color.FromArgb(52,accent),x,y,23);
+            var keep=g.Save();
+            using(var disc=new GraphicsPath()){
+                disc.AddEllipse(x-23,y-23,46,46);
+                g.SetClip(disc,CombineMode.Intersect);
+            }
+            g.TranslateTransform(x,y);
+            g.ScaleTransform(.58f,.58f);
+            g.TranslateTransform(-160,id==1?-67:-64);
+            PetArt.Portrait(g,id);
+            g.Restore(keep);
+            L(PetArt.Titles[id],r.X+66,r.Y,r.Width-93,r.Height,16,chosen?white:soft,true,false);
+            if(chosen)Palette.Check(g,accent,r.Right-21,y);
+        }
         void Characters(){
             int i=opt.Party?view:opt.Character;
-            var accent=Palette.Lilac;
+            var accent=PetArt.Slots[i]==null&&PetArt.BuiltIn(i)==1?Palette.Blue:Palette.Lilac;
             double t=host==null?.74:host.Now;
             var hero=R(32,97,304,326);
             Palette.Scenery(g,hero,1);
@@ -151,31 +174,34 @@ namespace OpenPet
             L(PetArt.Names[i],360,92,270,49,29,white,true,false);
             L("Team mode",647,98,97,37,15,opt.Party?mint:white,true,false);
             Toggle(R(646,98,150,37),opt.Party,()=>{view=i;opt.Party=!opt.Party;opt.Character=i;host.Change(true);host.ShowPets(true);});
-            string meta=PetArt.Slots[i]==null?"Frame-by-frame   /   "+Astra.Rate+" fps":PetArt.Slots[i].IsPng?"PNG   /   Full-body motion":
+            string meta=PetArt.Slots[i]==null?"Frame-by-frame   /   "+SpriteSet.Rate+" fps":PetArt.Slots[i].IsPng?"PNG   /   Full-body motion":
                 PetArt.Slots[i].PoseCount+(PetArt.Slots[i].PoseCount==1?" pose":" poses")+"   /   "+
                 PetArt.Slots[i].AnimationCount+(PetArt.Slots[i].AnimationCount==1?" animation":" animations");
             if(PetArt.Errors[i]!=null)meta="Unable to load artwork. Select the file again.";
             L(meta,361,140,432,25,14,PetArt.Errors[i]==null?accent:Palette.Peach,true,false);
-            L(opt.Party?"Each agent has its own character.":"This character reacts to all connected agents.",361,172,438,27,15,soft,false,false);
-            L(opt.Party?"PREVIEW BY AGENT":"CHARACTER PROFILES",362,218,429,21,12,dim,true,false);
+            for(int id=0;id<PetArt.Ids.Length;id++)
+                CharacterCard(i,id,R(363+222*id,173,211,60));
+            L(opt.Party?"ASSIGN TO AGENT":"PROFILE  /  REACTS TO ALL AGENTS",362,240,429,21,12,dim,true,false);
             for(int j=0;j<4;j++){
-                int k=j,x=363+j%2*222,y=246+j/2*50;
-                var r=R(x,y,211,42);
-                bool hit=HitArea(r,()=>{view=k;if(!opt.Party)host.Choose(k);lastPreview="";});
+                int k=j,x=363+j%2*222,y=265+j/2*45;
+                var r=R(x,y,211,39);
+                bool hit=HitArea(r,()=>{view=k;if(!opt.Party)host.Choose(k);else host.CancelDemo();lastPreview="";});
                 bool on=i==j;
                 var tone=Palette.Accents[j];
                 Box(r,on?Palette.Dark[j]:hit?line:card,10);
                 Outline(r,on?tone:line,10,1.2f);
-                Palette.Dot(g,tone,x+18,y+21,4);
-                L(Signal.Titles[j],x+30,y,154,42,14,on?white:soft,true,false);
-                if(on)Palette.Check(g,tone,x+190,y+21);
+                Palette.Dot(g,tone,x+14,y+20,4);
+                string agent=j==3?"DeepSeek":Signal.Titles[j];
+                L(agent,x+23,y,92,39,13,on?white:soft,true,false);
+                L(PetArt.Names[j],x+118,y,70,39,12,on?white:dim,false,false);
+                if(on)Palette.Check(g,tone,x+193,y+20);
             }
             Button("Load PNG or pack…",R(363,356,252,42),()=>Import(i),false,false,14);
-            Button(PetArt.Slots[i]==null&&PetArt.Errors[i]==null?(host!=null&&host.Showing?"Stop preview":"Play animations"):"Restore Astra",R(627,356,169,42),()=>{
+            Button(PetArt.Slots[i]==null&&PetArt.Errors[i]==null?(host!=null&&host.Showing?"Stop preview":"Play animations"):"Restore built-in",R(627,356,169,42),()=>{
                 if(PetArt.Slots[i]==null&&PetArt.Errors[i]==null)host.Showcase();
-                else {PetArt.Replace(i,null);opt.Packs[i]=null;host.Change(true);}
+                else {host.ChooseBuiltIn(i,PetArt.BuiltIn(i));lastPreview="";}
             },false,false,14);
-            L("Drop near a side to climb or near the top to hang.",361,401,438,26,13,dim,false,false);
+            L(opt.Party?"Each agent uses the character shown on its card.":"Choose a profile, then pick its character above.",361,401,438,26,13,dim,false,false);
             L("Try a reaction",31,433,300,30,18,white,true,false);
             Button("Pick up",R(439,430,151,35),()=>host.Demo("dragged"),false,false,13);
             Button("Climb and hang",R(601,430,195,35),()=>host.Trip(),false,false,13);

@@ -144,7 +144,7 @@ namespace OpenPet
             }
             if(!held && now>=nextZone){Body.Zone=WorkingArea();nextZone=now+3;}
             if(!held){
-                if(Astra.Carried(art)&&String.IsNullOrEmpty(state))Body.EndPickupPreview(now,PreviewLift);
+                if(SpriteSet.Carried(art)&&String.IsNullOrEmpty(state))Body.EndPickupPreview(now,PreviewLift);
                 Body.Tick(now,dt,state,host.Opt.Move);
             }
             DrawAt(now,state);
@@ -164,22 +164,22 @@ namespace OpenPet
             g.TranslateTransform((w-side)/2f,gap);
             g.ScaleTransform(side/320f,side/320f);
             var save=g.Save();
-            float angle=(float)(drag?Body.Angle:Astra.Carried(art)?13*Math.Sin(5*t)*Math.Exp(-.5*t):0);
+            float angle=(float)(drag?Body.Angle:SpriteSet.Carried(art)?13*Math.Sin(5*t)*Math.Exp(-.5*t):0);
             PetArt.Draw(g,who,art,t,Body.Left,angle);
             g.Restore(save);
             int px=(int)Math.Round(x-w*.5),py=(int)Math.Round(Body.Y-gap-305*side/320.0);
-            bool ground=!drag&&!Body.Attached&&!Body.Airborne&&!Astra.Carried(art);
+            bool ground=!drag&&!Body.Attached&&!Body.Airborne&&!SpriteSet.Carried(art);
             if(drag){
-                px=(int)Math.Round(Body.X-(w-side)*.5-Astra.PinX*side/320.0);
-                py=(int)Math.Round(Body.Y-gap-Astra.PinY*side/320.0);
-            }else if(Astra.Carried(art)){
+                px=(int)Math.Round(Body.X-(w-side)*.5-SpriteSet.PinX*side/320.0);
+                py=(int)Math.Round(Body.Y-gap-SpriteSet.PinY*side/320.0);
+            }else if(SpriteSet.Carried(art)){
                 py-=PreviewLift;
             }else if(art=="ceiling"){
                 py=zone.Top-screen.Edge("top",gap,side);
             }else if(art=="climbing"){
                 px=Body.Left?zone.Left-screen.Edge("left",gap,side):zone.Right-screen.Edge("right",gap,side);
             }else if(ground){
-                int bounce=(int)Math.Round(Astra.Hop(art,t)*side/320.0);
+                int bounce=(int)Math.Round(SpriteSet.Hop(art,t)*side/320.0);
                 py=zone.Bottom-screen.Edge("bottom",gap,side)-bounce;
             }
             Origin=new Point(px,py);
