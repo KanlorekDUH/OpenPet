@@ -37,6 +37,11 @@ namespace OpenPet
         }
         internal int LastError;
         internal Bitmap Snapshot(){G.Flush();return (Bitmap)bmp.Clone();}
+        internal bool VisibleAt(Point p){
+            if(p.X<0||p.Y<0||p.X>=size.Width||p.Y>=size.Height)return false;
+            G.Flush();
+            return Marshal.ReadByte(mem,4*(p.Y*size.Width+p.X)+3)>=32;
+        }
         // Inspect only the actual rendered sprite (never the desktop, particles, or shadow).
         // Contact is measured after all DPI scaling, at the edge of a visible pixel.
         internal int Edge(string edge,int gap,int side){
@@ -97,7 +102,8 @@ namespace OpenPet
         internal int HeaderHeight{get{return gap;}}
         int PreviewLift{get{return (int)Math.Min(side*.6,Math.Max(0,zone.Height-side-gap));}}
         internal Bitmap Snapshot(){return screen.Snapshot();}
-        bool held,ignore;
+        internal readonly Headpat Pats=new Headpat();
+        bool held,ignore,pressedHead;
         Point anchor;
         string art="";
         internal string CurrentArt {get{return art;}}
@@ -122,6 +128,7 @@ namespace OpenPet
             return screens[Math.Max(0,Math.Min(screens.Length-1,host.Opt.Monitor))].WorkingArea;
         }
         public void Apply(){
+            Pats.Sync(who,host.Opt.Headpats&&!host.Opt.Through);
             TopMost=host.Opt.Top;
             if(ignore!=host.Opt.Through){ignore=host.Opt.Through;if(IsHandleCreated) RecreateHandle();}
             Cursor=Cursors.Hand;
@@ -139,13 +146,17 @@ namespace OpenPet
         internal void Frame(double now,double dt,string state,Activity active) {
             focus=active;
             if(held) {
-                if((Control.MouseButtons&MouseButtons.Left)==0)Drop(Capture&&Body.Dragging);
-                else Track(Cursor.Position,now);
+                if((Control.MouseButtons&MouseButtons.Left)!=0)Track(Cursor.Position,now);
+                else if(Body.Dragging)Drop(Capture);
+                // A short click belongs to WM_LBUTTONUP, not the timer.
+                else if(!Capture)Drop(false);
             }
             if(!held && now>=nextZone){Body.Zone=WorkingArea();nextZone=now+3;}
             if(!held){
                 if(SpriteSet.Carried(art)&&String.IsNullOrEmpty(state))Body.EndPickupPreview(now,PreviewLift);
-                Body.Tick(now,dt,state,host.Opt.Move);
+                bool pause=Pats.Active(now)&&String.IsNullOrEmpty(state)&&
+                    (Body.Mode=="walking"||Body.Mode=="idle");
+                Body.Tick(now,dt,pause?"idle":state,host.Opt.Move);
             }
             DrawAt(now,state);
             screen.Present(Handle,Origin.X,Origin.Y);
@@ -165,7 +176,8 @@ namespace OpenPet
             g.ScaleTransform(side/320f,side/320f);
             var save=g.Save();
             float angle=(float)(drag?Body.Angle:SpriteSet.Carried(art)?13*Math.Sin(5*t)*Math.Exp(-.5*t):0);
-            PetArt.Draw(g,who,art,t,Body.Left,angle);
+            Pats.Render(g,who,art,t,Body.Left,angle,now,host.Opt.Headpats&&!host.Opt.Through);
+            if(Pats.Active(now))Period=Math.Min(Period,30);
             g.Restore(save);
             int px=(int)Math.Round(x-w*.5),py=(int)Math.Round(Body.Y-gap-305*side/320.0);
             bool ground=!drag&&!Body.Attached&&!Body.Airborne&&!SpriteSet.Carried(art);
@@ -194,6 +206,9 @@ namespace OpenPet
                 }
             }
             Sparks(g,art,t,who);
+            // Effects come after contact measurement: a mitten or heart
+            // cannot pull the window away from the floor, wall or ceiling.
+            Pats.Effects(g,now);
             g.ResetTransform();
         }
         void LandingDust(Graphics g,float at,float floor,float age,float impact){
@@ -249,15 +264,25 @@ namespace OpenPet
                 }
             }
         }
+        internal bool HeadAt(Point local){
+            return host.Opt.Headpats&&!host.Opt.Through&&PetArt.Slots[who]==null&&
+                Pats.Head.Contains((local.X-(w-side)*.5f)*320f/side,(local.Y-gap)*320f/side)&&
+                screen.VisibleAt(local);
+        }
+        internal void BeginPress(Point local,Point screenPoint,double now){
+            pressedHead=HeadAt(local);
+            anchor=screenPoint;downAt=now;held=true;Period=16;
+        }
         protected override void OnMouseDown(MouseEventArgs e){
             base.OnMouseDown(e);
             if(e.Button!=MouseButtons.Left)return;
-            anchor=Cursor.Position;downAt=host.Now;
-            held=true;Capture=true;Period=16;
+            BeginPress(e.Location,Cursor.Position,host.Now);
+            Capture=true;
         }
-        void Track(Point p,double t){
+        internal void Track(Point p,double t){
             if(!Body.Dragging){
                 if(Math.Abs(p.X-anchor.X)+Math.Abs(p.Y-anchor.Y)<5&&t-downAt<.28)return;
+                pressedHead=false;Pats.Cancel();
                 host.CancelDemo();
                 Body.Grab(anchor,downAt);
                 Cursor=Cursors.SizeAll;
@@ -276,12 +301,24 @@ namespace OpenPet
             if(e.Button==MouseButtons.Right)host.Menu();
             if(e.Button==MouseButtons.Left&&held)Drop(true);
         }
+        // Returns true only for an ordinary click. The test fixture can
+        // exercise this same gesture path without opening a panel or agent.
+        internal bool EndPress(Point p,double now,bool clicked){
+            if(!held)return false;
+            if(clicked)Track(p,now);
+            held=false;
+            bool pat=pressedHead&&clicked&&!Body.Dragging&&host.Opt.Headpats&&
+                !host.Opt.Through&&PetArt.Slots[who]==null;
+            pressedHead=false;
+            if(pat)Pats.Touch(who,now);
+            return clicked&&!pat&&!Body.Dragging;
+        }
         void Drop(bool clicked) {
             if(!held)return;
             var p=Cursor.Position;
-            if(clicked)Track(p,host.Now);
-            held=false;Capture=false;Cursor=Cursors.Hand;
-            if(!Body.Dragging){if(clicked)host.PetClick(focus);return;}
+            bool normal=EndPress(p,host.Now,clicked);
+            Capture=false;Cursor=Cursors.Hand;
+            if(!Body.Dragging){if(normal)host.PetClick(focus);return;}
             var monitor=Screen.FromPoint(p);
             int i=Array.IndexOf(Screen.AllScreens,monitor);
             if(i>=0&&Assigned<0&&clicked)host.Opt.Monitor=i;

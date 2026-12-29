@@ -67,10 +67,13 @@ namespace OpenPet
             }
             g.Restore(entry);
         }
-        internal static void Sprite(Graphics g,int id, string pose,double time,float x,float y,float wh,bool left){
+        internal static void Sprite(Graphics g,int id, string pose,double time,float x,float y,float wh,bool left,Headpat pats,double now,bool enabled){
             var save=g.Save();g.TranslateTransform(x,y);g.ScaleTransform(wh/320f,wh/320f);
             using(var b=new SolidBrush(Color.FromArgb(70,6,8,19)))g.FillEllipse(b,68,294,184,15);
-            PetArt.Draw(g,id,pose,time,left,SpriteSet.Carried(pose)?(float)(13*Math.Sin(5*time)*Math.Exp(-.5*time)):0);DesktopPet.Sparks(g,pose,time,id);
+            float swing=SpriteSet.Carried(pose)?(float)(13*Math.Sin(5*time)*Math.Exp(-.5*time)):0;
+            pats.Render(g,id,pose,time,left,swing,now,enabled);
+            DesktopPet.Sparks(g,pose,time,id);
+            pats.Effects(g,now);
             g.Restore(save);
         }
     }

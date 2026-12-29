@@ -17,6 +17,8 @@ namespace OpenPet
         const int W=828,H=600;
         float z;
         int hover=-1,key=-1,page;
+        readonly Headpat previewPat=new Headpat();
+        PointF? click;
         bool[] setup=new bool[4];
         string[] status={"Not connected","Not connected","No configuration found","No configuration found"};
         bool autorun;
@@ -43,7 +45,7 @@ namespace OpenPet
             repaint.Interval=59;
             VisibleChanged+=(s,e)=>{
                 repaint.Enabled=Visible;
-                if(!Visible&&host!=null)host.CancelDemo();
+                if(!Visible){previewPat.Cancel();if(host!=null)host.CancelDemo();}
             };
             Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized&&host!=null)host.CancelDemo();};
         }
@@ -53,7 +55,7 @@ namespace OpenPet
             base.OnFormClosing(e);
         }
         public void SwitchTab(int n){
-            if(n!=0&&host!=null)host.CancelDemo();
+            if(n!=0){previewPat.Cancel();if(host!=null)host.CancelDemo();}
             page=n;key=hover=-1;
             if(host!=null&&host.Interactive){
                 if(n==1)RefreshAgents();
@@ -102,7 +104,10 @@ namespace OpenPet
         protected override void OnMouseUp(MouseEventArgs e){
             if(e.Button!=MouseButtons.Left)return;
             int n=Find(e.Location); key=-1;
-            if(n>=0)targets[n].Invoke();
+            if(n>=0){
+                click=new PointF(e.X/z,e.Y/z);
+                try{targets[n].Invoke();}finally{click=null;}
+            }
             Invalidate();
         }
         protected override bool ProcessCmdKey(ref Message m,Keys keys) {
@@ -167,8 +172,14 @@ namespace OpenPet
             var active=host==null||host.Quiet?null:host.Events.Pick(t,opt.Party?i:-1);
             string pose=host!=null&&host.DemoUntil>t?host.DemoState:active!=null?active.Shown(t):"idle";
             if(lastPreview!=pose){lastPreview=pose;startPose=t;}
-            Palette.Sprite(g,i,pose,t-startPose,34,104,300,false);
-            if(HitArea(hero,()=>host.Demo("surprised")))Outline(hero,accent,17,1.5f);
+            bool canPat=opt.Headpats&&PetArt.Slots[i]==null;
+            Palette.Sprite(g,i,pose,t-startPose,34,104,300,false,previewPat,t,canPat);
+            if(HitArea(hero,()=>{
+                if(canPat&&click.HasValue&&previewPat.Head.Contains(
+                    (click.Value.X-34)*320f/300,(click.Value.Y-104)*320f/300))
+                    previewPat.Touch(i,host.Now);
+                else host.Demo("surprised");
+            }))Outline(hero,accent,17,1.5f);
             Palette.Star(g,Color.FromArgb(153,accent),80,182,7);
             Palette.Star(g,Color.FromArgb(211,accent),303,316,10);
             L(PetArt.Names[i],360,92,270,49,29,white,true,false);
@@ -203,6 +214,7 @@ namespace OpenPet
             },false,false,14);
             L(opt.Party?"Each agent uses the character shown on its card.":"Choose a profile, then pick its character above.",361,401,438,26,13,dim,false,false);
             L("Try a reaction",31,433,300,30,18,white,true,false);
+            if(canPat)Button("Headpat",R(278,430,151,35),()=>previewPat.Touch(i,host.Now),false,previewPat.Active(t),13);
             Button("Pick up",R(439,430,151,35),()=>host.Demo("dragged"),false,false,13);
             Button("Climb and hang",R(601,430,195,35),()=>host.Trip(),false,false,13);
             int bx=32;
@@ -285,12 +297,17 @@ namespace OpenPet
             Setting(4,"Power saving",opt.Eco,()=>opt.Eco=!opt.Eco);
             Setting(5,"Start with Windows",autorun,()=>{Options.AutoStart=!autorun;autorun=Options.AutoStart;},false);
             Setting(6,"Pause agent reactions",host!=null&&host.Quiet,()=>host.Quiet=!host.Quiet,false);
+            Setting(7,"Headpats",opt.Headpats,()=>opt.Headpats=!opt.Headpats);
         }
         void Setting(int i,string title,bool value,Action change,bool saveOptions=true){
-            int x=32+(i%2)*389,y=272+i/2*65,width=i==6?764:375;
+            int x=32+(i%2)*389,y=272+i/2*65,width=375;
             Box(R(x,y,width,56),card,12);
-            L(title,x+16,y,283,56,15,white,true,false);
-            if(i==6)L("Applies to this session only",x+389,y,275,56,13,soft,false,false);
+            if(i==6||i==7){
+                L(title,x+16,y+4,283,25,15,white,true,false);
+                string hint=i==6?"Applies to this session only":
+                    opt.Through?"Turn off click-through to pet on desktop":"Click Astra or Gemini on the head";
+                L(hint,x+16,y+27,286,23,12,soft,false,false);
+            }else L(title,x+16,y,283,56,15,white,true,false);
             Toggle(R(x+15,y,width-33,56),value,()=>{
                 try {change();if(saveOptions)host.Change(false);}catch(Exception e){MessageBox.Show(this,e.Message,"OpenPet");}
             });

@@ -27,6 +27,13 @@ namespace OpenPet
         double olderAt,recentAt;
         Point hand,older,recent;
         bool explicitTrip;
+        // Planned in pixels once per edge, not rolled on every display tick.
+        // Infinity leaves the actual corner as the exit, even after a resize.
+        double edgeRemaining;
+        bool lastFullCrossing;
+        const double GripCycle=3.0/SpriteSet.Rate;
+        double ClimbSpeed{get{return Math.Max(Side*.67,Zone.Height/9.5);}}
+        double TraverseSpeed{get{return Math.Max(Side*.417,Zone.Width/22.0);}}
         internal Motion(int side,Rectangle zone,double start,double now,int seed){
             Side=side;Zone=zone;random=new Random(seed);
             X=Min+(Max-Min)*start;Y=zone.Bottom;Left=start>.5;
@@ -110,19 +117,40 @@ namespace OpenPet
             }
             explicitTrip=false;Begin("falling",now,5);
         }
-        void Wall(bool atLeft,double now,bool manual){
+        // Bias loose grips toward the middle, but keep both short and long trips.
+        double ReleaseFraction(){return .18+.32*(random.NextDouble()+random.NextDouble());}
+        void Wall(bool atLeft,double now,bool manual,bool reachRoof=false){
             vx=vy=0;Left=atLeft;X=atLeft?Min:Max;
+            edgeRemaining=double.PositiveInfinity;
+            double climb=Y-TopLimit;
+            // Leave time for at least three climbing poses, even with a large pet.
+            if(!reachRoof&&climb>1.5*ClimbSpeed&&random.NextDouble()<.30)
+                edgeRemaining=Clamp(climb*ReleaseFraction(),.75*ClimbSpeed,climb-.5*ClimbSpeed);
             explicitTrip=manual;Begin("climbing",now,0);
         }
         void Ceiling(bool toLeft,double now,bool manual){
             vx=vy=roofTime=0;Left=toLeft;Y=TopLimit;
+            edgeRemaining=double.PositiveInfinity;
+            double stride=TraverseSpeed*GripCycle;
+            double cycles=(toLeft?X-Min:Max-X)/stride;
+            if(cycles>=3.5){
+                // Never force two long corner-to-corner trips in a row.
+                lastFullCrossing=!lastFullCrossing&&random.NextDouble()<.20;
+                if(!lastFullCrossing){
+                    // The slow point of the hand transfer is half a cycle in.
+                    // Allow at least 2.5 swings and leave one to the far edge.
+                    double swings=Clamp(Math.Floor(cycles*ReleaseFraction()),2,Math.Floor(cycles-1.5));
+                    edgeRemaining=(swings+.5)*stride;
+                }
+            }
             explicitTrip=manual;Begin("ceiling",now,0);
         }
         internal void StartTrip(double now){
             if(Dragging)return;
             bool nearLeft=X<Zone.Left+Zone.Width*.5;
             if(Attached||Airborne){Fall(now);return;}
-            Wall(nearLeft,now,true);
+            // "Climb and hang" must show both phases, even on a short screen.
+            Wall(nearLeft,now,true,true);
         }
         internal void EndPickupPreview(double now,int lift){
             // Return from the panel's preview through the same fall as a real release.
@@ -131,9 +159,10 @@ namespace OpenPet
             vx=vy=0;
             explicitTrip=false;Begin("falling",now,5);
         }
-        void Fall(double now){
+        void Fall(double now,bool pushOff=false){
             if(Mode=="climbing")Left=!Left;
-            vx=(Left?-1:1)*Side*.37;vy=0;
+            vx=(Left?-1:1)*Side*(pushOff ? .85 : .37);
+            vy=pushOff ? -Side*.8 : 0;
             explicitTrip=false;Begin("falling",now,4);
         }
         void Choose(double now){
@@ -216,18 +245,20 @@ namespace OpenPet
                 Y=Zone.Bottom;
                 if(now>=until)Begin("idle",now,2);
             } else if(Mode=="climbing"){
-                // No timeout: reach the actual corner on every display and at every size.
                 X=Left?Min:Max;
-                Y-=Math.Max(Side*.67,Zone.Height/9.5)*dt;
+                double rise=Math.Min(edgeRemaining,ClimbSpeed*dt);
+                Y-=rise;edgeRemaining-=rise;
                 if(Y<=TopLimit)Ceiling(!Left,now,explicitTrip);
+                else if(edgeRemaining<=0)Fall(now,true);
             } else if(Mode=="ceiling"){
                 Y=TopLimit;
                 // Pause on each supporting hand; move mostly while transferring weight.
-                double omega=2*Math.PI/(3.0/SpriteSet.Rate);
+                double omega=2*Math.PI/GripCycle;
                 double distance=dt+.88*(Math.Sin(omega*(roofTime+dt))-Math.Sin(omega*roofTime))/omega;
                 roofTime+=dt;
-                X+=(Left?-1:1)*Math.Max(Side*.417,Zone.Width/22.0)*distance;
-                if(X<=Min||X>=Max)Fall(now);
+                double step=Math.Min(edgeRemaining,TraverseSpeed*distance);
+                X+=(Left?-step:step);edgeRemaining-=step;
+                if(edgeRemaining<=0||(Left?X<=Min:X>=Max))Fall(now);
             } else {
                 Y=Zone.Bottom;
                 if(reaction=="walking"){

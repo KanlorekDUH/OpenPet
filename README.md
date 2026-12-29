@@ -1,4 +1,4 @@
-# OpenPet 0.3.0
+# OpenPet 0.3.1
 
 OpenPet is a Windows desktop companion. Choose **Astra 6** or **Gemini 4**.
 Both type on a laptop during file edits, wave when a coding agent needs you,
@@ -32,16 +32,34 @@ the executable in its original folder.
 Use **Load PNG or pack…** for custom artwork. Switching back to a built-in
 character removes the link for that profile, not the original file.
 
+## Headpats
+
+**Settings → Headpats** is on by default for Astra 6 and Gemini 4. Give a
+short left-click on the head to pet your companion. Click again to keep
+petting. Each character has a different reaction, and other team members
+continue what they were doing.
+
+- Try it in **Characters** by clicking the preview's head or the **Headpat**
+  button. This preview stays in the panel.
+- Dragging or holding still picks up the pet, even from the head.
+- Click elsewhere on the pet to open the panel or focus the active agent.
+- Turn off **Click through pet** for desktop clicks. Imported images and
+  custom packs retain their original click behavior.
+
 ## Desktop controls
 
 - **Drag and release** to drop your companion. Release during a flick to throw her.
   She lands with a puff of dust, sits for a moment, then pops back up.
 - **Pause at the left, right, or top edge** before releasing. Your pet will
-  climb the side of the screen or swing across the top.
+  climb the side of the screen or swing across the top. She may jump off
+  the wall or let go partway across the top instead of always going to the corner.
+- **Climb and hang** takes her up to the top, then she chooses how far to swing.
 - Open **Settings** to choose a size and monitor or turn on click-through.
   The tray icon still opens the panel when click-through is on.
 
 Both characters change poses at **4 fps** while desktop movement runs independently.
+In 0.3.1, Astra 6 has a new set of drawings, from her catlike smile and
+beckoning gesture to her climbing, typing and headpat animations.
 The build embeds the illustrated PNG sheets in `src`. The typing loop keeps
 the screen, hair and outfit pixel-stable between keystrokes.
 Both characters use gestures, not speech bubbles. The floating **Zzz** appears

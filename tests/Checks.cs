@@ -110,7 +110,8 @@ namespace OpenPet {
                             }
                         }
                         foreach(bool left in new[]{true,false}){
-                            var p=new Point(left?bounds.Left:bounds.Right-1,bounds.Top+300);
+                            // Start close enough to test the turn without a mid-wall jump.
+                            var p=new Point(left?bounds.Left:bounds.Right-1,bounds.Top+n/4+85);
                             m.Grab(p,t);m.Release(p,t+.3,true,true); t+=.3;
                             Assert(m.Mode=="climbing"&&m.Left==left,"side grab");
                             for(int k=0;k<8;k++){
@@ -129,7 +130,7 @@ namespace OpenPet {
                             }
                             Assert(left?m.X>x:m.X<x,"moving across top");
                             for(int k=0;k<680&&m.Attached;k++)m.Tick(t+=.05,.05,"",true);
-                            Assert(m.Airborne,"release at opposite corner");
+                            Assert(m.Airborne,"release from ceiling");
                             for(int k=0;k<100&&m.Airborne;k++)m.Tick(t+=.05,.05,"",true);
                             Assert(m.Y==bounds.Bottom,"land");
                         }
@@ -166,12 +167,12 @@ namespace OpenPet {
             foreach(string state in new[]{"dragged","drag_left","drag_right"}){
                 for(int k=0;k<65;k++){
                     int cel=PetArt.Character(0).Select(state,k*.25,false);
-                    bool folding=PetArt.BuiltIn(0)==1&&k<3&&(cel==53||cel==54);
+                    bool folding=(k==1&&cel==53)||(k==2&&cel==54);
                     Assert(folding||(cel>=28&&cel<=31&&(k<2||cel>=29)),"carry cels and no arm reset");
                     frames.Add(cel);
                 }
             }
-            Assert(frames.Count==(PetArt.BuiltIn(0)==1?6:4),"distinct pickup frames");
+            Assert(frames.Count==6,"distinct pickup frames");
             using(var h=new Host(new Options{Size=268}))
             using(var pet=new DesktopPet(h,0,0)){
                 var m=pet.Body;
@@ -321,12 +322,15 @@ namespace OpenPet {
                     CheckLoop(pet,"working",1,16,new RectangleF(133,135,58,32),new RectangleF(103,210,78,50));
                     CheckLoop(pet,"idle",6,24,new RectangleF(134,53,56,40),RectangleF.Empty);
                 }else{
-                    CheckLoop(pet,"working",1,16,new RectangleF(135,136,54,29),new RectangleF(104,210,72,48));
-                    CheckLoop(pet,"idle",6,24,new RectangleF(136,53,48,25),RectangleF.Empty);
+                    // Astra's blink is lower on the new face; an idle smile
+                    // changes only the mouth, not the rest of the sprite.
+                    CheckLoop(pet,"working",1,16,new RectangleF(132,141,62,29),new RectangleF(107,215,66,43));
+                    CheckLoop(pet,"idle",6,24,new RectangleF(133,58,52,27),new RectangleF(145,73,28,21));
+                    CheckLoop(pet,"thinking",1,16,new RectangleF(130,56,54,30),RectangleF.Empty);
                 }
             }
         }
-        static void CheckLoop(DesktopPet pet,string state,double start,int length,RectangleF eyes,RectangleF hand){
+        static void CheckLoop(DesktopPet pet,string state,double start,int length,RectangleF eyes,RectangleF gesture){
             int n=pet.PixelSide, moving=0;
             pet.DrawAt(start,state);
             using(var first=pet.Snapshot()){
@@ -339,7 +343,7 @@ namespace OpenPet {
                             if(frame.GetPixel(x,row).ToArgb()==first.GetPixel(x,row).ToArgb())continue;
                             changed++;
                             float u=x*320f/n,v=y*320f/n;
-                            if(!hand.Contains(u,v)&&!eyes.Contains(u,v))unexpected++;
+                            if(!gesture.Contains(u,v)&&!eyes.Contains(u,v))unexpected++;
                         }
                         Assert(unexpected==0,state+" stable colors outside action regions: "+unexpected);
                         if(state=="working"&&i==1)Assert(changed>25,"typing motion");
@@ -437,7 +441,7 @@ namespace OpenPet {
                     Assert(top>0&&bottom<319&&bottom-top>165,"visible, unclipped "+PetArt.Names[0]+" "+state+" "+cel);
                     Assert(AlphaEdge(b,"left",0,320)>0&&AlphaEdge(b,"right",0,320)<319,"horizontal clearance");
                 }
-                Assert(seen.Count>=48,"full built-in state coverage");
+                Assert(seen.Count>=53,"full built-in state coverage");
                 Console.WriteLine(PetArt.Names[0]+": "+seen.Count+" distinct cels");
             }
             PetArt.Free();
@@ -492,7 +496,9 @@ namespace OpenPet {
                 if(!File.Exists(executable)||Directory.Exists(dir))throw new Exception("Expected existing EXE and new folder");
                 Directory.CreateDirectory(dir);
                 Timing(); QuietEvents.Check(Assert); Files(dir);Assets(dir); Pipes(); Layers(); QuietMotion.Check(Assert);
+                EdgeTrips.Check(Assert);
                 CharacterProfiles(dir);
+                HeadpatChecks.Check(Assert,dir);
                 var settings=new Options();
                 for(int id=0;id<PetArt.Ids.Length;id++){
                     PetArt.Select(settings,0,id);

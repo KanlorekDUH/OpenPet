@@ -51,6 +51,7 @@ namespace OpenPet
         internal static string[] DefaultCast(){return new[]{"astra6","astra6","gemini4","astra6"};}
         public string[] BuiltIns=DefaultCast();
         public string[] Packs=new string[4];
+        public bool Headpats=true;
         public bool Party=false, Move=true, Sound=false, Through=false, Top=true, Eco=false;
         public double Home=0.82;
         public static string PathName {

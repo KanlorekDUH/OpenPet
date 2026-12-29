@@ -16,10 +16,12 @@ namespace OpenPet
         internal const double LandingDuration=.75;
         readonly string prefix;
         protected SpriteSet(string resourcePrefix){prefix=resourcePrefix;}
-        protected readonly Cel[] Art=new Cel[56];
-        static readonly int[] Idle={0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,2,2,2,2,2,2,1,0};
+        internal const int PatBase=56;
+        protected readonly Cel[] Art=new Cel[PatBase+8];
+        static readonly int[] Idle={0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,2,2,2,3,3,3,1,0};
         static readonly int[] Keys={16,17,18,19,17,16,19,18,16,17,18,20,16,19,18,17};
-        static readonly int[] Wave={8,9,10,9};
+        static readonly int[] Wave={8,9,10,12};
+        static readonly int[] Cheer={13,14,52,15,13,14,52,15,15,15};
         static readonly int[] Swing={0,1,1,2,3,3};
         static readonly float[] Jump={0,18,5,0};
         protected static int Tick(double seconds){return (int)(Math.Max(0,seconds)*Rate+.000001);}
@@ -27,20 +29,22 @@ namespace OpenPet
         internal static int FrameId(string state,double seconds,bool left){
             int k=Tick(seconds);
             switch(state){
+                case "headpat":return PatBase+Math.Min(k,7);
                 case "idle":return Idle[k%Idle.Length];
                 case "thinking":return k%8==6?6:5;
                 case "working":return Keys[k%Keys.Length];
                 case "error":return 7;
                 case "attention":case "attention_urgent":return Wave[k%4];
                 case "grateful":return 11;
-                case "done":case "surprised":return k>=10?15:k%4==0?13:14;
+                case "done":case "surprised":return k<Cheer.Length?Cheer[k]:15;
                 case "sleeping":return 21;
                 case "sitting":return 23;
                 case "jumping":case "falling":return k%2==0?24:25;
                 case "land_flop":return k==0?26:27;
                 case "dragged":case "drag_left":case "drag_right":
-                    if(k<2)return 28;
-                    return k%13==9?30:k%13>=10?31:29;
+                    // Fold the arms just once, then only blink or glance aside.
+                    if(k<3)return k==0?28:k==1?53:54;
+                    return k%15==10?30:k%15>10?31:29;
                 case "walking":return (left?32:36)+k%4;
                 case "climbing":return (left?40:44)+k%4;
                 case "ceiling":return 48+Swing[left?5-k%6:k%6];
@@ -101,11 +105,13 @@ namespace OpenPet
                 }
             }
         }
+        // The extra sheet stays unloaded until the first headpat.
+        protected abstract void DecodePat();
         protected abstract void Decode(int id);
         internal virtual int Select(string state,double t,bool left){return FrameId(state,t,left);}
         Cel Get(int id){
             if(Art[id]==null){
-                Decode(id);
+                if(id>=PatBase)DecodePat();else Decode(id);
                 if(Art[id]==null)throw new InvalidDataException(prefix+" has no cel "+id);
                 var scratch=new int[W*H];
                 foreach(var cel in Art)if(cel!=null&&!cel.Ready)cel.ClearGutter(scratch);

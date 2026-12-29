@@ -8,21 +8,21 @@ namespace OpenPet
         static readonly int[] Greeting={8,9,12,10,12,9,12,9};
         static readonly int[] Victory={13,14,14,13,13,14,14,52,15,52};
 
-        // An open-hand wave, a peace sign and a one-way arm fold distinguish
-        // her timing from Astra's without changing the shared movement clock.
+        // An open-hand wave and a peace sign use Gemini's own timing.
         internal override int Select(string state,double t,bool left){
             int k=Tick(t);
             if(state=="attention"||state=="attention_urgent")return Greeting[k%Greeting.Length];
             if(state=="done")return k<Victory.Length?Victory[k]:15;
             if(state=="surprised")return k%8<3?52:15;
-            if(state=="idle"&&k%24>=19&&k%24<22)return 3;
-            if(Carried(state)){
-                if(k<3)return k==0?28:k==1?53:54;
-                return k%15==10?30:k%15>10?31:29;
-            }
             return FrameId(state,t,left);
         }
 
+        protected override void DecodePat(){
+            Sheet("Pat",b=>{
+                for(int i=0;i<8;i++)
+                    Art[PatBase+i]=new Cel(b,i,i%4==0?195:163,494,.592f);
+            });
+        }
         protected override void Decode(int id){
             if(id<=7||id==11){
                 Sheet("Idle",b=>{
