@@ -22,6 +22,7 @@ namespace OpenPet
             if(PetArt.Slots[slot]!=null)return new HeadArea();
             bool gem=PetArt.BuiltIn(slot)==1;
             int id=PetArt.Character(slot).Select(pose,time,left);
+            if(PetArt.Character(slot) is Claude)return ClaudeHead(id,pose,time,left,swing);
             float x=160,y=gem?61:62,w=37,h=36;
             if(id>=SpriteSet.PatBase){
                 int f=id-SpriteSet.PatBase;
@@ -58,6 +59,27 @@ namespace OpenPet
                 if(gem&&(id==13||id==52||id==15))y=66;
             }
             return new HeadArea(x,y-SpriteSet.Hop(pose,time),w,h);
+        }
+        static HeadArea ClaudeHead(int id,string pose,double time,bool left,float swing){
+            // Follow the face rather than the much wider, off-center ponytail.
+            if(id>=SpriteSet.PatBase){
+                int f=id-SpriteSet.PatBase;
+                return new HeadArea(f==5?166:161,f==3?77:f==2?68:61,36,35);
+            }
+            if(id>=16&&id<=20)return new HeadArea(162,141,41,40);
+            if(id==21||id==23)return new HeadArea(162,135,40,39);
+            if(id==24||id==25)return new HeadArea(168,107,42,38);
+            if(id==26||id==27)return new HeadArea(168,136,35,34);
+            if(SpriteSet.Carried(pose)){
+                double a=swing*Math.PI/180;
+                return new HeadArea(SpriteSet.PinX+(float)(4*Math.Cos(a)+26*Math.Sin(a)),
+                    SpriteSet.PinY+(float)(4*Math.Sin(a)-26*Math.Cos(a)),37,35);
+            }
+            if(id>=32&&id<=39)return new HeadArea(left?141:179,63,34,35);
+            if(id>=40&&id<=47)return new HeadArea(left?149:168,61,34,35);
+            if(id>=48&&id<=51)return new HeadArea(160,65,30,32);
+            float y=id==15||id==52||id==14?66:60;
+            return new HeadArea(163,y-SpriteSet.Hop(pose,time),36,35);
         }
     }
 
@@ -151,7 +173,7 @@ namespace OpenPet
         internal void Effects(Graphics g,double now){
             if(!Active(now))return;
             double elapsed=now-start,age=now-last;
-            Color accent=character==1?Palette.Blue:Palette.Lilac;
+            Color accent=Palette.Accents[Palette.Theme(character)];
             float x=Head.X,y=Head.Y;
             // Small independent arcs; the last heart vanishes before the pose ends.
             for(int i=0;i<3;i++){

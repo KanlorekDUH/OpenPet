@@ -18,7 +18,7 @@ namespace OpenPet
         internal readonly long Stamp;
         internal static readonly string[] Agents = { "codex", "claude", "antigravity", "deepseek" };
         internal static readonly string[] Titles = { "Codex", "Claude Code", "Antigravity", "DeepSeek Harness" };
-        internal static readonly string[] States = { "idle","thinking","working","attention","grateful","done","error","surprised","tool_end" };
+        internal static readonly string[] States = { "idle","thinking","working","attention","grateful","done","error","surprised","tool_end","command_end" };
         internal static readonly string[] Work = { "Working", "Writing code", "Reading files", "Searching", "Running a command", "Running tests" };
         internal int AgentIndex { get { return Array.IndexOf(Agents,Agent); } }
         internal string Title { get { return AgentIndex < 0 ? "OpenPet" : Titles[AgentIndex]; } }
@@ -69,7 +69,7 @@ namespace OpenPet
                 case "write_file":case "writefile":case "write_to_file":case "write_to_notebook":
                 case "replace":case "str_replace":case "replace_file_content":
                 case "multi_replace_file_content":case "replace_in_file":return "1";
-                case "write_stdin":return "4";
+                case "write_stdin":case "run":case "cmd":case "run_process":return "4";
             }
             if(s.Contains("read")||s.Contains("view")||s.Contains("list")||s.Contains("open_file")) return "2";
             if(s.Contains("search")||s.Contains("fetch")||s.Contains("grep")||s.Contains("find")||s.Contains("browse")) return "3";
@@ -103,7 +103,8 @@ namespace OpenPet
                 case "UserPromptSubmit": case "PreInvocation": case "PreCompact": state="thinking"; break;
                 case "PreToolUse":
                     var t=name.ToLowerInvariant();
-                    state=t=="ask_question"||t=="askuserquestion"||t=="request_user_input"||t=="request_user_input_async"||t=="exitplanmode" ? "attention":"working"; break;
+                    if(t.Length==0)return null;
+                    state=t=="ask_user"||t=="ask_user_question"||t=="ask_question"||t=="askuserquestion"||t=="request_user_input"||t=="request_user_input_async"||t=="exitplanmode" ? "attention":"working"; break;
                 case "PostToolUse":
                     state=(Field(data,"error").Length>0 || (data!=null && data.TryGetValue("tool_response",out call) && IsFailure(call)))?"error":"tool_end";
                     break;

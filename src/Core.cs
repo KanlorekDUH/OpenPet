@@ -48,7 +48,7 @@ namespace OpenPet
     public sealed class Options
     {
         public int Character=0, Size=184, Monitor=0;
-        internal static string[] DefaultCast(){return new[]{"astra6","astra6","gemini4","astra6"};}
+        internal static string[] DefaultCast(){return new[]{"astra6","claude5","gemini4","astra6"};}
         public string[] BuiltIns=DefaultCast();
         public string[] Packs=new string[4];
         public bool Headpats=true;
@@ -97,9 +97,13 @@ namespace OpenPet
     internal sealed class Activity
     {
         internal Signal Value, PendingStop;
-        internal double Time, Until, Thanks, Since, FinishAt;
+        internal double Time, Until, Thanks, Since, FinishAt, TypingUntil;
         internal string Previous="";
-        internal bool EditExpired(double now){return Value.State=="working"&&now-Time>=8;}
+        internal bool ToolExpired(double now){
+            // Harness reports the last outstanding result. A single shell
+            // command can legitimately take much longer than an editor call.
+            return Value.State=="working"&&now-Time>=(Value.Agent=="deepseek"?180:8);
+        }
         internal bool Running {
             get {
                 string s=Value.State;
@@ -109,12 +113,11 @@ namespace OpenPet
         internal string Shown(double now){
             if(PendingStop!=null)return Previous;
             if(now<Thanks)return "grateful";
+            if(now<TypingUntil)return "working";
             string state=Value.State;
             if(state=="thinking"||state=="working"){
                 if(now-Since<.25)return Previous;
-                // Old senders cannot report tool_end. Never type indefinitely
-                // just because a single edit was the last thing we heard.
-                if(EditExpired(now))return "thinking";
+                if(ToolExpired(now))return "thinking";
             }
             return state;
         }
@@ -153,6 +156,13 @@ namespace OpenPet
                 if(!sessions.Remove(key))return false;
                 Last=s;LastAt=now;return true;
             }
+            if(s.State=="command_end"){
+                // Standalone Harness slash commands have no enclosing turn.
+                // Finish silently and never turn the result into a new task.
+                if(s.Agent!="deepseek"||old==null||old.Value.State!="working"||old.PendingStop!=null)return false;
+                old.Value=s;old.Until=Math.Max(now,old.TypingUntil);
+                Last=s;LastAt=now;return true;
+            }
             if(s.State=="done"){
                 // Stray and duplicate Stop messages do not start a new turn.
                 if(old==null||!old.Running||old.PendingStop!=null)return false;
@@ -168,20 +178,22 @@ namespace OpenPet
                 return true;
             }
             if(s.State=="tool_end"){
-                // An out-of-order result is not a new task. A parallel read
-                // finishing must not terminate an edit that's still in progress.
+                // Harness joins parallel calls in its observer. Other senders
+                // report individual results, sometimes in a different order.
                 if(old==null||!old.Running||old.PendingStop!=null||
-                   (old.Value.State=="working"&&s.Activity!="1"))return false;
+                   (s.Agent!="deepseek"&&old.Value.State=="working"&&s.Activity!=old.Value.Activity))return false;
             }
-            // Also handle the original v1 hooks, which call every tool
-            // "working" and supply its type in the last byte of the message.
-            if(s.State=="tool_end"||(s.State=="working"&&s.Activity!="1"))
+            // A tool's category describes its caption, not whether it is work.
+            // Harness v1 also sent nameless "working" for denied permissions.
+            bool denied=s.Agent=="deepseek"&&s.State=="working"&&s.Activity=="0"&&
+                old!=null&&old.Value.State=="attention";
+            if(s.State=="tool_end"||denied)
                 s=new Signal(s.Agent,s.Session,"thinking",s.Activity);
 
             string previous=old==null?"":old.Shown(now);
             if(previous!="thinking"&&previous!="working")previous="";
-            bool same=old!=null&&old.PendingStop==null&&old.Value.State==s.State&&!old.EditExpired(now);
-            bool approved=old!=null&&old.PendingStop==null&&old.Value.State=="attention";
+            bool same=old!=null&&old.PendingStop==null&&old.Value.State==s.State&&!old.ToolExpired(now);
+            bool approved=!denied&&old!=null&&old.PendingStop==null&&old.Value.State=="attention";
             CancelFinishes(s,now,team);
             if(old==null&&sessions.Count>=96){
                 string first=null;double age=double.MaxValue;
@@ -192,8 +204,13 @@ namespace OpenPet
             bool back=s.State=="working"||s.State=="thinking";
             double grace=!back||old==null?0:approved?now+1.05:old.Thanks;
             double ttl=s.State=="error"?4.5:s.State=="attention"?1800:back?900:2.5;
+            // A real Harness tool may finish before the next desktop tick.
+            // Hold three cels across tool/result and step/start, not across
+            // cancellation, an error, a question or a request for permission.
+            double typing=back&&old!=null?old.TypingUntil:0;
+            if(s.Agent=="deepseek"&&s.State=="working")typing=now+3.0/SpriteSet.Rate;
             sessions[key]=new Activity{Value=s,Time=now,Until=now+ttl,Thanks=grace,
-                Since=same?old.Since:now,Previous=previous};
+                Since=same?old.Since:now,Previous=previous,TypingUntil=typing};
             Last=s;LastAt=now;
             return true;
         }

@@ -20,6 +20,7 @@ namespace OpenPet
         readonly Headpat previewPat=new Headpat();
         PointF? click;
         bool[] setup=new bool[4];
+        bool updateHarness;
         string[] status={"Not connected","Not connected","No configuration found","No configuration found"};
         bool autorun;
         Options opt;
@@ -144,31 +145,33 @@ namespace OpenPet
             bool hit=HitArea(r,()=>{
                 if(!chosen){host.ChooseBuiltIn(slot,id);lastPreview="";}
             });
-            Color accent=id==1?Palette.Blue:Palette.Lilac;
-            Box(r,chosen?Palette.Dark[id==1?3:1]:hit?line:card,12);
+            int theme=Palette.Theme(id);
+            Color accent=Palette.Accents[theme];
+            Box(r,chosen?Palette.Dark[theme]:hit?line:card,12);
             Outline(r,chosen?accent:hit?dim:line,12,chosen?1.6f:1);
-            int x=r.X+32,y=r.Y+r.Height/2;
-            Palette.Dot(g,Color.FromArgb(52,accent),x,y,23);
+            int x=r.X+26,y=r.Y+r.Height/2;
+            Palette.Dot(g,Color.FromArgb(52,accent),x,y,19);
             var keep=g.Save();
             using(var disc=new GraphicsPath()){
-                disc.AddEllipse(x-23,y-23,46,46);
+                disc.AddEllipse(x-19,y-19,38,38);
                 g.SetClip(disc,CombineMode.Intersect);
             }
             g.TranslateTransform(x,y);
-            g.ScaleTransform(.58f,.58f);
+            g.ScaleTransform(.48f,.48f);
             g.TranslateTransform(-160,id==1?-67:-64);
             PetArt.Portrait(g,id);
             g.Restore(keep);
-            L(PetArt.Titles[id],r.X+66,r.Y,r.Width-93,r.Height,16,chosen?white:soft,true,false);
-            if(chosen)Palette.Check(g,accent,r.Right-21,y);
+            L(PetArt.Titles[id],r.X+49,r.Y,r.Width-68,r.Height,14,chosen?white:soft,true,false);
+            if(chosen)Palette.Check(g,accent,r.Right-14,y);
         }
         void Characters(){
             int i=opt.Party?view:opt.Character;
-            var accent=PetArt.Slots[i]==null&&PetArt.BuiltIn(i)==1?Palette.Blue:Palette.Lilac;
+            int theme=Palette.Theme(PetArt.Slots[i]==null?PetArt.BuiltIn(i):0);
+            var accent=Palette.Accents[theme];
             double t=host==null?.74:host.Now;
             var hero=R(32,97,304,326);
-            Palette.Scenery(g,hero,1);
-            Outline(hero,Palette.C(0x584d79),17,1);
+            Palette.Scenery(g,hero,theme);
+            Outline(hero,Color.FromArgb(100,accent),17,1);
             var active=host==null||host.Quiet?null:host.Events.Pick(t,opt.Party?i:-1);
             string pose=host!=null&&host.DemoUntil>t?host.DemoState:active!=null?active.Shown(t):"idle";
             if(lastPreview!=pose){lastPreview=pose;startPose=t;}
@@ -190,8 +193,9 @@ namespace OpenPet
                 PetArt.Slots[i].AnimationCount+(PetArt.Slots[i].AnimationCount==1?" animation":" animations");
             if(PetArt.Errors[i]!=null)meta="Unable to load artwork. Select the file again.";
             L(meta,361,140,432,25,14,PetArt.Errors[i]==null?accent:Palette.Peach,true,false);
+            int stride=(433+8)/PetArt.Ids.Length;
             for(int id=0;id<PetArt.Ids.Length;id++)
-                CharacterCard(i,id,R(363+222*id,173,211,60));
+                CharacterCard(i,id,R(363+stride*id,173,stride-8,60));
             L(opt.Party?"ASSIGN TO AGENT":"PROFILE  /  REACTS TO ALL AGENTS",362,240,429,21,12,dim,true,false);
             for(int j=0;j<4;j++){
                 int k=j,x=363+j%2*222,y=265+j/2*45;
@@ -240,13 +244,19 @@ namespace OpenPet
                 setup[i]=i<2?CodingHooks.IsInstalled(agent):OtherHooks.IsInstalled(agent);
                 status[i]=i<2?CodingHooks.Status(agent):OtherHooks.Status(agent);
             }
+            updateHarness=false;
+            if(setup[3])try{
+                updateHarness=OtherHooks.NeedsHarnessUpdate(Application.ExecutablePath,OtherHooks.ConfigPath("deepseek"));
+                if(updateHarness)status[3]="Update available";
+            }catch(IOException){status[3]="Check the configuration";}
         }
-        void Connect(int i) {
+        void Connect(int i,bool update=false) {
             try {
                 string a=Signal.Agents[i],title=Signal.Titles[i],exe=Application.ExecutablePath;
                 string path=i<2?CodingHooks.ConfigPath(a):OtherHooks.ConfigPath(a);
-                bool add=!setup[i];
-                string intro=add?"Connect OpenPet to "+title+"?":"Disconnect OpenPet from "+title+"?";
+                bool add=update||!setup[i];
+                string intro=update?"Update the DeepSeek Harness connection?":
+                    add?"Connect OpenPet to "+title+"?":"Disconnect OpenPet from "+title+"?";
                 string note=add?"The agent will run this file when events occur:\n"+exe+
                      "\n\nOpenPet processes events locally and does not save prompts or code. Keep the executable in this folder while connected.":
                     "Your other agent connections will stay active.";
@@ -271,8 +281,10 @@ namespace OpenPet
                 Box(R(48,y+19,44,44),Palette.Dark[i],12);
                 L(glyph[i],48,y+18,44,44,21,accent,true,true);
                 L(Signal.Titles[i],105,y+10,211,30,17,white,true,false);
-                L(status[i],321,y+11,335,29,13,setup[i]?mint:dim,false,false);
-                L(Notes[i],105,y+39,550,30,13,soft,false,false);
+                bool update=i==3&&updateHarness;
+                L(status[i],321,y+11,update?230:335,29,13,setup[i]?mint:dim,false,false);
+                L(Notes[i],105,y+39,update?442:550,30,13,soft,false,false);
+                if(update)Button("Update",R(563,y+22,92,38),()=>Connect(k,true),true,false,14);
                 Button(setup[i]?"Disconnect":"Connect",R(666,y+22,110,38),()=>Connect(k),!setup[i],false,14);
             }
         }
@@ -305,7 +317,7 @@ namespace OpenPet
             if(i==6||i==7){
                 L(title,x+16,y+4,283,25,15,white,true,false);
                 string hint=i==6?"Applies to this session only":
-                    opt.Through?"Turn off click-through to pet on desktop":"Click Astra or Gemini on the head";
+                opt.Through?"Turn off click-through to pet on desktop":"Click a built-in character on the head";
                 L(hint,x+16,y+27,286,23,12,soft,false,false);
             }else L(title,x+16,y,283,56,15,white,true,false);
             Toggle(R(x+15,y,width-33,56),value,()=>{

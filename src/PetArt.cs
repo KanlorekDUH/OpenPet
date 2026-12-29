@@ -17,9 +17,9 @@ namespace OpenPet
     {
         // Profiles are agent slots, not character IDs. Store stable IDs so new
         // characters can be added without invalidating older preferences.
-        internal static readonly string[] Ids={"astra6","gemini4"};
-        internal static readonly string[] Titles={"Astra 6","Gemini 4"};
-        static readonly SpriteSet[] Cast={new Astra(),new Gemini()};
+        internal static readonly string[] Ids={"astra6","gemini4","claude5"};
+        internal static readonly string[] Titles={"Astra 6","Gemini 4","Claude 5"};
+        static readonly SpriteSet[] Cast={new Astra(),new Gemini(),new Claude()};
         static readonly int[] Chosen=new int[4];
         internal static readonly string[] Names={"Astra 6","Astra 6","Astra 6","Astra 6"};
         internal static readonly Pack[] Slots=new Pack[4];

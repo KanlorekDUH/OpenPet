@@ -27,17 +27,19 @@ namespace OpenPet
                 check(Signal.Parse("antigravity",text,ref eventName)==null,"no phantom completion from invalid input");
             check(Signal.Parse("antigravity","{\"fullyIdle\":false}",ref eventName).State=="thinking","non-final Stop");
 
-            // Version 0.1 observers send the same working token for every tool.
+            // A working signal is explicit tool activity, including older relays.
             foreach(string code in new[]{"0","2","3","4","5"}){
                 f=new Feed();
                 var legacy=Signal.Decode("codex|1234567890abcdef|working|"+code);
                 f.Accept(legacy,0);
-                check(At(f,1)=="thinking","legacy non-edit "+code);
+                check(At(f,1)=="working","legacy tool category "+code);
             }
             foreach(string tool in new[]{"Bash","read","write_stdin","test","fetch","dispatch","get_credit","mcp__fs__read_file"}){
                 f=new Feed();
                 f.Accept(Hook("PreToolUse",tool),0);
-                check(At(f,.1)==""&&At(f,.3)=="thinking","no laptop for "+tool);
+                check(At(f,.1)==""&&At(f,.3)=="working","tool on laptop: "+tool);
+                f.Accept(Hook("PostToolUse",tool),.4);
+                check(At(f,.8)=="thinking","tool end: "+tool);
             }
             foreach(string tool in new[]{"apply_patch","Write","MultiEdit","mcp__fs__edit_file","replace_file_content"}){
                 f=new Feed();
@@ -97,7 +99,48 @@ namespace OpenPet
             f.Accept(Signal.Direct("claude","thinking","C",""),1,true);
             f.Accept(stop,2,true);
             check(At(f,3,0)=="done"&&At(f,3,1)=="thinking","independent team lanes");
+            Harness(check);
             Console.WriteLine("Reaction timing, old hooks, overlaps, cancellations and team mode: OK");
+        }
+        static Signal Dsh(string state,string tool=""){
+            return Signal.Direct("deepseek",state,"dsh-test",tool);
+        }
+        static void Harness(Action<bool,string> check){
+            foreach(string tool in new[]{"bash","pwsh","read","write","mcp__test__search","unknown_plugin"}){
+                var f=new Feed();
+                f.Accept(Dsh("thinking"),0);
+                check(At(f,.3)=="thinking","prompt only: no laptop");
+                f.Accept(Signal.Decode(Dsh("working",tool).Encode()),1);
+                check(At(f,1.01,3)=="working"&&At(f,1.01,0)=="","DeepSeek tool starts: "+tool);
+                f.Accept(Dsh("tool_end"),1.04);
+                f.Accept(Dsh("thinking"),1.06);
+                check(At(f,1.7)=="working"&&At(f,1.8)=="thinking","short tools show a readable beat");
+                f.Accept(Dsh("working",tool),2);
+                check(At(f,22)=="working","long-running tool stays visible");
+                f.Accept(Dsh("tool_end"),23);
+                check(At(f,23.3)=="thinking","last result releases laptop");
+                f.Accept(Dsh("done"),24);
+                check(At(f,25)=="done"&&f.Turns==1,"one completion");
+                check(!f.Accept(Dsh("tool_end"),25.1),"ignore stale result");
+            }
+            var feed=new Feed();
+            feed.Accept(Dsh("working","command"),0);
+            feed.Accept(Dsh("command_end"),.04);
+            check(At(feed,.55)=="working"&&At(feed,.8)==""&&feed.Turns==0,"standalone command ends without confetti");
+            check(!feed.Accept(Dsh("command_end"),1),"orphan command result");
+            feed.Accept(Dsh("working","bash"),2);
+            feed.Accept(Dsh("attention"),2.1);
+            check(At(feed,2.1)=="attention","approval takes precedence");
+            feed.Accept(Dsh("working"),2.2);
+            check(At(feed,2.6)=="thinking","legacy denial is not a tool");
+            feed.Accept(Dsh("working","bash"),3);
+            feed.Accept(Dsh("idle"),3.01);
+            check(At(feed,3.1)=="","cancellation clears a quick tool");
+            feed.Accept(Dsh("working","bash"),4);
+            feed.Accept(Dsh("error"),4.01);
+            check(At(feed,4.1)=="error","error interrupts typing");
+            feed.Accept(Dsh("working","bash"),5);
+            check(At(feed,190)=="thinking","abandoned observer cannot latch typing");
         }
     }
 }

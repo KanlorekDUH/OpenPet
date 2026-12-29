@@ -47,7 +47,7 @@ namespace OpenPet {
             CLI("--hook antigravity PostToolUse","{\"error\":\"SECRET\"}","error","{}");
             CLI("--hook antigravity Stop","{\"terminationReason\":\"ERROR\"}","error","{\"decision\":\"stop\"}");
             CLI("--hook antigravity Stop","{\"fullyIdle\":true}","done","{\"decision\":\"stop\"}");
-            foreach(string s in new[]{"working","thinking","attention","grateful","done","error","idle"})
+            foreach(string s in new[]{"working","thinking","attention","grateful","done","error","idle","tool_end","command_end"})
                 CLI("--event deepseek "+s+" SECRET pwsh","",s,"");
             Assert(latest.Activity=="4","pwsh");
             Console.WriteLine("CLI + pipe: OK");
@@ -318,7 +318,11 @@ namespace OpenPet {
                         }
                     }
                 }
-                if(PetArt.BuiltIn(0)==1){
+                if(PetArt.Character(0) is Claude){
+                    CheckLoop(pet,"working",1,16,new RectangleF(132,135,61,34),new RectangleF(103,211,74,46));
+                    CheckLoop(pet,"idle",6,24,new RectangleF(136,50,53,28),new RectangleF(149,66,29,23));
+                    CheckLoop(pet,"thinking",1,16,new RectangleF(136,46,54,31),RectangleF.Empty);
+                }else if(PetArt.BuiltIn(0)==1){
                     CheckLoop(pet,"working",1,16,new RectangleF(133,135,58,32),new RectangleF(103,210,78,50));
                     CheckLoop(pet,"idle",6,24,new RectangleF(134,53,56,40),RectangleF.Empty);
                 }else{
@@ -395,9 +399,20 @@ namespace OpenPet {
         }
         static void CharacterProfiles(string dir){
             var json=new JavaScriptSerializer();
+            var fresh=new Options();
+            PetArt.Load(fresh);
+            Assert(PetArt.Ids.Length==3&&PetArt.Names.Length==4,"three characters and four agent slots");
+            Assert(PetArt.Names[0]=="Astra 6"&&PetArt.Names[1]=="Claude 5"&&PetArt.Names[2]=="Gemini 4"&&PetArt.Names[3]=="Astra 6","initial agent defaults");
+            var upgrade=json.Deserialize<Options>("{\"BuiltIns\":[\"gemini4\",\"astra6\",\"astra6\",\"gemini4\"]}");
+            PetArt.Load(upgrade);
+            Assert(PetArt.Names[1]=="Astra 6"&&PetArt.Names[3]=="Gemini 4","0.3.1 assignments are never overwritten");
+            PetArt.Select(upgrade,3,2);
+            PetArt.Load(json.Deserialize<Options>(json.Serialize(upgrade)));
+            Assert(upgrade.BuiltIns[3]=="claude5"&&PetArt.Names[3]=="Claude 5"&&PetArt.Names[1]=="Astra 6","Claude 5 can be used independently of Claude Code");
+            Assert(PetArt.Character(3).Select("done",3,false)==15,"Claude holds the glasses adjustment");
             var old=json.Deserialize<Options>("{\"Size\":224,\"Character\":1}");
             PetArt.Load(old);
-            Assert(PetArt.Names[1]=="Astra 6"&&PetArt.Names[2]=="Gemini 4","profile defaults");
+            Assert(PetArt.Names[1]=="Claude 5"&&PetArt.Names[2]=="Gemini 4","legacy settings without saved assignments get defaults");
             string picture=Path.Combine(dir,"a.png");
             old.Packs[3]=picture;
             PetArt.Load(old);
@@ -409,7 +424,7 @@ namespace OpenPet {
             var restored=json.Deserialize<Options>(saved);
             PetArt.Load(restored);
             Assert(restored.Party&&restored.Character==1&&restored.Size==224,"team preferences preserved");
-            Assert(PetArt.Names[0]=="Gemini 4"&&PetArt.Names[1]=="Astra 6"&&PetArt.Names[2]=="Astra 6","profile choices survive restart");
+            Assert(PetArt.Names[0]=="Gemini 4"&&PetArt.Names[1]=="Claude 5"&&PetArt.Names[2]=="Astra 6","profile choices survive restart");
             Assert(PetArt.Slots[3]!=null&&PetArt.Slots[3].IsPng&&restored.Packs[3]==picture,"custom slot preserved");
             PetArt.Select(restored,3,1);
             Assert(PetArt.Slots[3]==null&&PetArt.Names[3]=="Gemini 4"&&File.Exists(picture),"switching never modifies the imported file");
@@ -479,6 +494,23 @@ namespace OpenPet {
                     else OtherHooks.Change(a,executable,add,f);
                 };
                 set(true);string config=File.ReadAllText(f);set(true);
+                if(yaml){
+                    string module=Path.Combine(local,"openpet-desktop.mjs");
+                    string current=File.ReadAllText(module);
+                    Assert(current.Contains("observer v2")&&current.Contains("case 'tool/result'"),"Harness observer embedded");
+                    string legacy=OtherHooks.LegacyProgram(executable);
+                    File.WriteAllText(module,legacy+"// user change");
+                    bool protectedFile=false;
+                    try{set(true);}catch(IOException){protectedFile=true;}
+                    Assert(protectedFile&&File.ReadAllText(module)==legacy+"// user change","preserve edited observer");
+                    File.WriteAllText(module,legacy);
+                    Assert(OtherHooks.ReadTarget(a,f)==executable,"recognize unmodified observer v1");
+                    Assert(OtherHooks.NeedsHarnessUpdate(executable,f),"legacy observer needs update even at same path");
+                    set(true);
+                    Assert(File.ReadAllText(module)==current&&File.ReadAllText(f)==config,"update observer without changing YAML");
+                    Assert(!OtherHooks.NeedsHarnessUpdate(executable,f)&&OtherHooks.NeedsHarnessUpdate(executable+"new.exe",f),"detect changed Harness relay path");
+                    Assert(Directory.GetFiles(local,"openpet-desktop.mjs.openpet-*.bak").Length==1,"observer backup");
+                }
                 Assert(config==File.ReadAllText(f),a+" idempotency");
                 Assert(native?CodingHooks.IsInstalled(a):OtherHooks.ReadTarget(a,f)!=null,a+" configured");
                 set(false);

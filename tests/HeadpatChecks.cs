@@ -114,7 +114,7 @@ namespace OpenPet
                 p.Pats.Touch(0,22);ok(!p.Pats.Active(22),"custom image stays unchanged");
             }
             PetArt.Free();
-            Console.WriteLine("Headpats: both characters, gestures, six sizes, settings and isolation: OK");
+            Console.WriteLine("Headpats: all characters, gestures, six sizes, settings and isolation: OK");
         }
     }
 }

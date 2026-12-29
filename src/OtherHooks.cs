@@ -49,6 +49,12 @@ namespace OpenPet
 
         public static string Connect(string agent, string exePath) { return Change(agent, exePath, true, ConfigPath(agent)); }
         public static string Disconnect(string agent, string exePath) { return Change(agent, exePath, false, ConfigPath(agent)); }
+        internal static bool NeedsHarnessUpdate(string exePath, string path)
+        {
+            string target = ReadTarget("deepseek", path);
+            return target != null && (!String.Equals(target, exePath, StringComparison.OrdinalIgnoreCase) ||
+                Read(Path.Combine(Path.GetDirectoryName(path), Module)).StartsWith(OldHeader, StringComparison.Ordinal));
+        }
 
         // Explicit path parameter lets tests work entirely outside real preferences.
         internal static string Change(string agent, string exePath, bool connect, string path)
@@ -82,7 +88,9 @@ namespace OpenPet
                 if (connect)
                 {
                     if (oldCode != null) ModuleTarget(oldCode); // do not overwrite a foreign or modified module
-                    Commit(script, oldCode, ProgramFor(exePath));
+                    string moduleBackup = Commit(script, oldCode, ProgramFor(exePath));
+                    if (text == yaml && moduleBackup != null)
+                        return "Updated. Restart DeepSeek Harness.\nBackup: " + moduleBackup;
                 }
                 backup = Commit(path, original, text);
                 // Removing the YAML entry deactivates the observer. Preserve a locally modified file.
@@ -353,20 +361,33 @@ namespace OpenPet
             return prefix + body.Substring(0, first) + insertion + body.Substring(first + firstLength);
         }
 
-        const string Header = "// OpenPet local observer v1\nconst exe = ";
-        static string ProgramFor(string exe) { return Header + Json().Serialize(exe) + ";\n" + Observer.Replace("\r\n", "\n"); }
+        const string OldHeader = "// OpenPet local observer v1\nconst exe = ";
+        const string Header = "// OpenPet local observer v2\nconst exe = ";
+        static string ProgramFor(string exe)
+        {
+            using (var stream = typeof(OtherHooks).Assembly.GetManifestResourceStream("DeepSeek.mjs"))
+            using (var source = new StreamReader(stream, Utf8))
+                return Header + Json().Serialize(exe) + ";\n" + source.ReadToEnd().Replace("\r\n", "\n");
+        }
+        internal static string LegacyProgram(string exe)
+        {
+            return OldHeader + Json().Serialize(exe) + ";\n" + LegacyObserver.Replace("\r\n", "\n");
+        }
         static string ModuleTarget(string code)
         {
-            if (!code.StartsWith(Header, StringComparison.Ordinal)) throw Conflict(Module);
-            int end = code.IndexOf(";\n", Header.Length, StringComparison.Ordinal);
+            bool legacy = code.StartsWith(OldHeader, StringComparison.Ordinal);
+            string prefix = legacy ? OldHeader : Header;
+            if (!code.StartsWith(prefix, StringComparison.Ordinal)) throw Conflict(Module);
+            int end = code.IndexOf(";\n", prefix.Length, StringComparison.Ordinal);
             if (end < 0) throw Conflict(Module);
-            string exe = Json().Deserialize<string>(code.Substring(Header.Length, end - Header.Length));
-            if (String.IsNullOrWhiteSpace(exe) || ProgramFor(exe) != code) throw Conflict(Module);
+            string exe = Json().Deserialize<string>(code.Substring(prefix.Length, end - prefix.Length));
+            if (String.IsNullOrWhiteSpace(exe) || (legacy ? LegacyProgram(exe) : ProgramFor(exe)) != code) throw Conflict(Module);
             return exe;
         }
 
-        // Native host-side Cordis module. No package install, request content, shell, or approval decisions.
-        const string Observer = @"import { spawn } from 'node:child_process';
+        // Never install this version. Compare it byte-for-byte before updating
+        // or disconnecting an old observer, so local edits are not overwritten.
+        const string LegacyObserver = @"import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
 export const name = 'openpet-desktop';
 export const inject = ['sessions'];
