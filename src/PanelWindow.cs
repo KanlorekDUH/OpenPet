@@ -263,14 +263,13 @@ namespace OpenPet
                 string agent=Signal.Agents[i];
                 setup[i]=i<2?CodingHooks.IsInstalled(agent):OtherHooks.IsInstalled(agent);
                 status[i]=i<2?CodingHooks.Status(agent):OtherHooks.Status(agent);
-            }
-            foreach(int i in new[]{1,3}){
                 updates[i]=false;
                 if(!setup[i])continue;
                 try{
-                    updates[i]=i==1?CodingHooks.NeedsClaudeUpdate(Application.ExecutablePath):
-                        OtherHooks.NeedsHarnessUpdate(Application.ExecutablePath,OtherHooks.ConfigPath("deepseek"));
-                    if(updates[i])status[i]="Update available";
+                    updates[i]=i<2?CodingHooks.NeedsUpdate(agent,Application.ExecutablePath):
+                        i==2?OtherHooks.NeedsGoogleUpdate(Application.ExecutablePath,OtherHooks.ConfigPath(agent)):
+                        OtherHooks.NeedsHarnessUpdate(Application.ExecutablePath,OtherHooks.ConfigPath(agent));
+                    if(updates[i])status[i]=i==0?"Update hooks for this version":"Update available";
                 }catch(IOException){status[i]="Check the configuration";}
             }
         }
@@ -284,12 +283,14 @@ namespace OpenPet
                 string note=add?"The agent will run this file when events occur:\n"+exe+
                      "\n\nOpenPet processes events locally and does not save prompts or code. Keep the executable in this folder while connected.":
                     "Your other agent connections will stay active.";
+                if(i==0&&add)note+="\n\nAfter updating, approve the OpenPet entries in Codex Settings → Hooks.";
                 if(i==3)note+="\nThis also updates the openpet-desktop.mjs module.";
                 if(MessageBox.Show(this,intro+"\n\n"+note+"\n\nConfiguration file:\n"+path+
                     "\n\nOpenPet will create a .bak backup before changing an existing file.","OpenPet  ·  "+title,
                     MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                 string message=i<2?(add?CodingHooks.Connect(a,exe):CodingHooks.Disconnect(a,exe)):
                     (add?OtherHooks.Connect(a,exe):OtherHooks.Disconnect(a,exe));
+                host.LastEventAt[i]=null;
                 MessageBox.Show(this,message,"OpenPet  ·  "+title,MessageBoxButtons.OK,MessageBoxIcon.Information);
             } catch(Exception ex){MessageBox.Show(this,ex.Message,"OpenPet  ·  Could not update connection",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
             finally {RefreshAgents();Invalidate();}
@@ -306,8 +307,19 @@ namespace OpenPet
                 L(glyph[i],48,y+18,44,44,21,accent,true,true);
                 L(Signal.Titles[i],105,y+10,211,30,17,white,true,false);
                 bool update=updates[i];
-                L(status[i],321,y+11,update?230:335,29,13,setup[i]?mint:dim,false,false);
-                L(Notes[i],105,y+39,update?442:550,30,13,soft,false,false);
+                bool received=setup[i]&&!update&&host!=null&&host.LastEventAt[i].HasValue;
+                string label=received?"Last event · "+Age(host.Now-host.LastEventAt[i].Value):status[i];
+                Color ink=received?mint:setup[i]?Palette.Gold:dim;
+                L(label,321,y+11,update?230:335,29,13,ink,false,false);
+                if(i==0&&setup[i]&&!update){
+                    L("Approve OpenPet in Codex Settings → Hooks.",105,y+39,320,30,13,soft,false,false);
+                    L("Permission hints",450,y+39,137,30,13,soft,true,false);
+                    Toggle(R(450,y+39,194,30),opt.CodexPermissionHints,()=>{
+                        opt.CodexPermissionHints=!opt.CodexPermissionHints;
+                        if(!opt.CodexPermissionHints)host.Events.DismissReviews(host.Now);
+                        host.Change(false);
+                    });
+                }else L(Notes[i],105,y+39,update?442:550,30,13,soft,false,false);
                 if(update)Button("Update",R(563,y+22,92,38),()=>Connect(k,true),true,false,14);
                 Button(setup[i]?"Disconnect":"Connect",R(666,y+22,110,38),()=>Connect(k),!setup[i],false,14);
             }

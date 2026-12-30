@@ -1,4 +1,4 @@
-# OpenPet 0.5.1
+# OpenPet 0.5.2
 
 OpenPet is a Windows desktop companion. Choose **Astra 6**, **Gemini 4**, **Claude 5** or **DeepSeek V4.1**.
 All four type on a laptop during file edits, wave when a coding agent needs you,
@@ -105,12 +105,37 @@ during naps.
 
 ## When characters react
 
+- Codex wakes its companion when you send a prompt or when a foreground
+  model request starts. This also covers retries and lets OpenPet catch
+  up on the next request if you started it partway through a turn.
+  Background compaction does not wake the pet. A model response alone
+  does not trigger a celebration.
+- A Codex [permission check](https://learn.chatgpt.com/docs/hooks#permissionrequest)
+  can finish automatically. OpenPet ignores it by default: no exclamation
+  mark, alert sound or thank-you reaction. Explicit questions still get
+  your attention. If you manually review commands, enable **Agents → Codex
+  → Permission hints** to show these early checks too. This only changes
+  pet reactions, never how Codex decides permissions.
 - Shell commands and tool calls bring out the laptop. Thinking alone does not.
   Codex and Antigravity keep a 250 ms delay to filter short bursts.
   Claude Code and DeepSeek Harness show even quick calls for three animation
   frames (750 ms). Parallel calls keep the laptop out until the last result.
   Requests for input, errors and cancellations take priority.
 - OpenPet uses tool names and event metadata, not command lines, prompts or file contents.
+- Claude Code can finish a reply while a background command is still running.
+  When [Stop reports active tasks](https://code.claude.com/docs/en/hooks#stop-input),
+  the laptop stays out. OpenPet waits for a later Stop with an empty task list
+  before celebrating. Scheduled reminders alone do not count as running jobs.
+  If the final signal never arrives, the background state expires silently
+  after six hours without an update.
+- Antigravity keeps the laptop visible when its [Stop hook](https://antigravity.google/docs/hooks/#stop)
+  reports background work. Only a finished root conversation can celebrate.
+  Cancellation, token limits and subagent stops do not count as success.
+  Parallel tool results are matched to their original calls.
+- DeepSeek Harness tracks [background jobs](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/jobs/jobs/src/types.ts)
+  separately from foreground turns. A completed reply while a job is still
+  running does not trigger confetti. Finishing a job, subagent or slash
+  command is not a successful main turn by itself.
 - After a stop signal, OpenPet waits 900 ms for work to resume before playing
   confetti or a completion sound. A cancellation clears the pending reaction.
   With one pet, another active session prevents a premature celebration.
@@ -131,13 +156,31 @@ during naps.
    | Antigravity | Restart the app, IDE, or CLI you're using. |
    | DeepSeek Harness | Restart `dsh` to load the local Cordis plugin. |
 
-3. Run a task and check the latest event at the bottom of the panel.
+3. Run a task. Each connected app shows **Last event** and the time since
+   its last signal in **Agents**. The footer shows the most recent event overall.
    In Team mode, the reaction belongs to the character on that app's profile.
 
-**Updating from an older release?** If **Agents** shows **Update** next to
-**Claude Code** or **DeepSeek Harness**, use it to point the connection at the
-current executable. This backs up the old configuration. Start a new Claude
-Code session or restart the harness after updating its connection.
+**Updating from an older release?** If **Agents** shows **Update**, use it to point the
+connection at the current executable and install missing hooks. OpenPet
+backs up the old configuration. Follow the restart steps above.
+For Claude Code, make sure the **Stop** hook points at 0.5.2 or newer.
+An older relay does not forward background task status.
+For DeepSeek Harness, **Update** installs observer v3 even when the path
+is unchanged. Restart the harness to load the new module. For Antigravity,
+restart the app, IDE or CLI after updating the hook path.
+
+### Codex says Thinking but the pet is asleep
+
+1. In OpenPet, check **Agents → Codex**. Choose **Update** if available,
+   even if the executable is in the same folder. Version 0.5.2 adds
+   `PreModelRequest`.
+2. Restart Codex and [review the OpenPet hooks](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)
+   under **Settings → Hooks** or `/hooks`. Codex skips new and changed
+   hooks until you approve them. OpenPet never changes trust settings.
+3. Send a new prompt. **Configured · no events yet** should change to
+   **Last event** with a timestamp. A green dot in **Characters** only
+   means the app is running. If events arrive but the pet does not react,
+   check that **Pause reactions** is off in the tray menu.
 
 Before moving or removing the executable, use **Agents → Disconnect** for
 each connected tool. Closing the panel only hides it.
@@ -147,7 +190,10 @@ each connected tool. Closing the panel only hides it.
 Run `.\build.cmd test` to build and run the [checks](tests/Checks.cs).
 They use temporary configuration files in `build/` and an isolated event
 channel. The team tests simulate all 16 combinations of open apps, including
-launches, closures and simultaneous events. No signed-in agents are required.
+launches, closures and simultaneous events. The Codex checks run generated
+PowerShell hooks against a private event channel with synthetic payloads.
+Antigravity checks execute the generated Windows commands through cmd.exe.
+No signed-in agents are required.
 With Node.js installed, run `node tests/DeepSeek.mjs` to replay Harness events
 without connecting a real account.
 

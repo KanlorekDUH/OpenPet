@@ -59,4 +59,58 @@ event('turn/end', { reason: { kind: 'interrupted' } });
 finish('same');
 take(['working','a','mcp__plugin__foo'], ['working','b','apply_patch'],
   ['working','cmd.42.a','command'], ['command_end','cmd.42.a'], ['tool_end','b'], ['idle','a']);
-console.log('Harness session events, parallel tools, slash commands, permissions, privacy: OK');
+
+// An unrelated tool error must not dismiss a pending nested permission.
+start('x', 'pwsh');
+event('approval/asked', { id: 'perm' });
+finish('x', true);
+event('approval/decided', { id: 'perm', outcome: 'allowed-once' });
+take(['working','a','pwsh'], ['attention','a'], ['grateful','a']);
+
+const completed = { reason: { kind: 'completed' } };
+const owner = { id: 'a' };
+const child = { header: { id: 'child', origin: 'subagent', parentSession: 'a' } };
+event('turn/start');
+listener(child, { type: 'turn/start' });
+event('turn/end', { reason: { kind: 'aborted' } });
+listener(child, { type: 'turn/end', data: completed });
+take(['thinking','a'], ['thinking','child'], ['idle','a'], ['idle','child']);
+
+// A job belongs to its original owner. Copied records, duplicate starts,
+// unknown settlements and repeated settlements must not release a live job.
+function job(type, jobId, status, id = 'a', cause = 'producer') {
+  event(type, { owner: 'a', jobId, status, cause, get label() { throw Error('private'); } }, id);
+}
+event('turn/start');
+start('launch', 'pwsh');
+job('job/registered', 'one');
+job('job/registered', 'one');
+job('job/registered', 'two');
+job('job/registered', 'one', undefined, 'fork');
+finish('launch');
+event('turn/end', completed);
+take(['thinking','a'], ['working','a','pwsh'], ['background','job.a'], ['tool_end','a'], ['idle','a']);
+job('job/settled', 'one', 'completed');
+job('job/settled', 'one', 'completed');
+job('job/settled', 'two', 'completed', 'fork');
+job('job/settled', 'unknown', 'failed');
+event('turn/start');
+event('turn/end', completed);
+take(['thinking','a'], ['idle','a']);
+job('job/settled', 'two', 'completed');
+event('turn/start');
+event('turn/end', completed);
+take(['idle','job.a'], ['thinking','a'], ['done','a']);
+for (const [status,cause,outcome] of [['failed','producer','error'], ['killed','kill','idle'], ['failed','teardown','idle']]) {
+  job('job/registered', 'three');
+  job('job/settled', 'three', status, 'a', cause);
+  take(['background','job.a'], [outcome,'job.a']);
+}
+
+// A late parallel start renews the laptop without flooding rapid batches.
+listener(owner, { type: 'tool/call', time: 0, data: { callId: 'long', name: 'pwsh' } });
+listener(owner, { type: 'tool/call', time: 185000, data: { callId: 'new', name: 'read' } });
+listener(owner, { type: 'tool/result', time: 185500, data: { callId: 'long' } });
+finish('new');
+take(['working','a','pwsh'], ['working','a','read'], ['tool_end','a']);
+console.log('Harness turns, parallel tools, jobs, subagents, slash commands, permissions, privacy: OK');

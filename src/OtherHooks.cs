@@ -41,7 +41,7 @@ namespace OpenPet
             try
             {
                 string path = ConfigPath(agent), exe = ReadTarget(agent, path);
-                if (exe != null) return File.Exists(exe) ? "Connected" : "Reconnect · path changed";
+                if (exe != null) return File.Exists(exe) ? "Configured · no events yet" : "Reconnect · path changed";
                 return Directory.Exists(Path.GetDirectoryName(path)) ? "Not connected" : "Configuration not found";
             }
             catch { return "Check the configuration"; }
@@ -49,11 +49,16 @@ namespace OpenPet
 
         public static string Connect(string agent, string exePath) { return Change(agent, exePath, true, ConfigPath(agent)); }
         public static string Disconnect(string agent, string exePath) { return Change(agent, exePath, false, ConfigPath(agent)); }
+        internal static bool NeedsGoogleUpdate(string exePath, string path)
+        {
+            string target = ReadTarget("antigravity", path);
+            return target != null && !String.Equals(target, exePath, StringComparison.OrdinalIgnoreCase);
+        }
         internal static bool NeedsHarnessUpdate(string exePath, string path)
         {
             string target = ReadTarget("deepseek", path);
             return target != null && (!String.Equals(target, exePath, StringComparison.OrdinalIgnoreCase) ||
-                Read(Path.Combine(Path.GetDirectoryName(path), Module)).StartsWith(OldHeader, StringComparison.Ordinal));
+                !Read(Path.Combine(Path.GetDirectoryName(path), Module)).StartsWith(Header, StringComparison.Ordinal));
         }
 
         // Explicit path parameter lets tests work entirely outside real preferences.
@@ -362,7 +367,10 @@ namespace OpenPet
         }
 
         const string OldHeader = "// OpenPet local observer v1\nconst exe = ";
-        const string Header = "// OpenPet local observer v2\nconst exe = ";
+        const string SecondHeader = "// OpenPet local observer v2\nconst exe = ";
+        const string Header = "// OpenPet local observer v3\nconst exe = ";
+        // SHA-256 of the exact shipped v2 module body (LF, without the per-user path).
+        const string SecondDigest = "3A958E152EC163958300255AB81926AF988DD159F01BC002C880DE223673328C";
         static string ProgramFor(string exe)
         {
             using (var stream = typeof(OtherHooks).Assembly.GetManifestResourceStream("DeepSeek.mjs"))
@@ -376,12 +384,23 @@ namespace OpenPet
         static string ModuleTarget(string code)
         {
             bool legacy = code.StartsWith(OldHeader, StringComparison.Ordinal);
-            string prefix = legacy ? OldHeader : Header;
+            bool second = code.StartsWith(SecondHeader, StringComparison.Ordinal);
+            string prefix = legacy ? OldHeader : second ? SecondHeader : Header;
             if (!code.StartsWith(prefix, StringComparison.Ordinal)) throw Conflict(Module);
             int end = code.IndexOf(";\n", prefix.Length, StringComparison.Ordinal);
             if (end < 0) throw Conflict(Module);
             string exe = Json().Deserialize<string>(code.Substring(prefix.Length, end - prefix.Length));
-            if (String.IsNullOrWhiteSpace(exe) || (legacy ? LegacyProgram(exe) : ProgramFor(exe)) != code) throw Conflict(Module);
+            if (String.IsNullOrWhiteSpace(exe)) throw Conflict(Module);
+            if (second)
+            {
+                if (code.Substring(0, end) != SecondHeader + Json().Serialize(exe)) throw Conflict(Module);
+                using (var sha = System.Security.Cryptography.SHA256.Create())
+                {
+                    var hash = sha.ComputeHash(Utf8.GetBytes(code.Substring(end+2)));
+                    if (BitConverter.ToString(hash).Replace("-", "") != SecondDigest) throw Conflict(Module);
+                }
+            }
+            else if ((legacy ? LegacyProgram(exe) : ProgramFor(exe)) != code) throw Conflict(Module);
             return exe;
         }
 

@@ -11,7 +11,7 @@ namespace OpenPet
     {
         static readonly string[] Codex = {
             "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse",
-            "Stop", "Interrupt", "SessionEnd"
+            "Stop", "Interrupt", "SessionEnd", "PreModelRequest"
         };
         static readonly string[] Claude = {
             "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse",
@@ -83,7 +83,7 @@ namespace OpenPet
                 int count = Inspect(agent);
                 if (count == 0) return "Not connected";
                 if (count != (agent == "codex" ? Codex : Claude).Length) return "Partially configured";
-                return agent == "codex" ? "Configured · review /hooks" : "Configured · start a new session";
+                return agent == "codex" ? "Configured · no events yet" : "Configured · start a new session";
             } catch { return "Check the configuration file"; }
         }
         public static string Connect(string agent, string exePath) { return Change(agent, exePath, true); }
@@ -112,10 +112,10 @@ namespace OpenPet
 
         // A previous release may still be installed next to this one.
         // Count only our exact command groups; never rewrite third-party hooks.
-        internal static bool NeedsClaudeUpdate(string exe)
+        internal static bool NeedsUpdate(string agent, string exe)
         {
-            int count = Inspect("claude", exe);
-            return count != 0 && count != Claude.Length;
+            int count = Inspect(agent, exe);
+            return count != 0 && count != (agent == "codex" ? Codex : Claude).Length;
         }
 
         static int Inspect(string agent, string expectedPath = null)

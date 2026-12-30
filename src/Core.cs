@@ -52,6 +52,7 @@ namespace OpenPet
         public string[] BuiltIns=DefaultCast();
         public string[] Packs=new string[4];
         public bool Headpats=true;
+        public bool CodexPermissionHints=false;
         public int TeamVersion=1;
         public bool Party=true, Move=true, Sound=false, Through=false, Top=true, Eco=false;
         public double Home=0.82;
@@ -115,17 +116,17 @@ namespace OpenPet
     internal sealed class Activity
     {
         internal Signal Value, PendingStop;
-        internal HashSet<string> ClaudeTools;
-        internal double Time, Until, Thanks, Since, FinishAt, TypingUntil;
+        internal HashSet<string> OpenCalls;
+        internal double Time, Until, Thanks, Since, FinishAt, TypingUntil, BackgroundUntil;
         internal string Previous="";
         internal bool ToolExpired(double now){
             // An outstanding shell command can outlast an editor call.
-            return Value.State=="working"&&now-Time>=(Value.ShowQuickTools?180:8);
+            return Value.State=="working"&&!Value.HarnessCommand&&now-Time>=(Value.ShowQuickTools||Value.Call!=null?180:8);
         }
         internal bool Running {
             get {
                 string s=Value.State;
-                return s=="thinking"||s=="working"||s=="attention"||s=="grateful";
+                return s=="thinking"||s=="working"||Value.Attention||s=="grateful"||s=="background";
             }
         }
         internal string Shown(double now){
@@ -133,7 +134,14 @@ namespace OpenPet
             if(now<Thanks)return "grateful";
             if(now<TypingUntil)return "working";
             string state=Value.State;
+            if(state=="review")return "attention";
+            if(state=="background")return "working";
+            if(now<BackgroundUntil&&(state=="thinking"||state=="working"||
+                (state=="grateful"&&now-Time>=2.5)||(state=="attention"&&now-Time>=1800)))return "working";
             if(state=="thinking"||state=="working"){
+                // Wake immediately on a Codex turn. Keep the debounce for
+                // laptop transitions, including rapid tool/result pairs.
+                if(Value.Agent=="codex"&&state=="thinking"&&Previous=="")return state;
                 if(now-Since<.25)return Previous;
                 if(ToolExpired(now))return "thinking";
             }
@@ -144,6 +152,9 @@ namespace OpenPet
     internal sealed class Feed
     {
         const double FinishDelay=.9;
+        // A render can outlive a normal tool by hours. Expiry is a safety
+        // net for a lost session, never evidence of a successful result.
+        const double BackgroundLifetime=6*60*60;
         readonly Dictionary<string,Activity> sessions=new Dictionary<string,Activity>();
         public int Turns;
         internal Signal Last;
@@ -174,7 +185,15 @@ namespace OpenPet
                     a.Until=now;
                 }
         }
-        internal bool Accept(Signal s,double now,bool team=false) {
+        internal void DismissReviews(double now){
+            foreach(var a in sessions.Values)
+                if(a.Value.State=="review"&&a.PendingStop==null)a.Until=now;
+            if(Last!=null&&Last.State=="review"){Last=null;LastAt=0;}
+        }
+        internal bool Accept(Signal s,double now,bool team=false,bool permissionHints=false) {
+            // Ignore speculative Codex checks before touching pending states,
+            // the panel, timers, notification sounds or previous tool calls.
+            if(s.State=="review"&&!permissionHints)return false;
             string key=s.Agent+"."+s.Session;
             Activity old;
             if(sessions.TryGetValue(key,out old)&&old.Until<=now){
@@ -194,23 +213,27 @@ namespace OpenPet
             if(s.State=="done"){
                 // Stray and duplicate Stop messages do not start a new turn.
                 if(old==null||!old.Running||old.PendingStop!=null)return false;
+                // Older Claude observers and unavailable registries have no
+                // snapshot. Silence is not proof that a known job finished.
+                if(old.BackgroundUntil>now&&!s.BackgroundCleared)return false;
                 if(BusyElsewhere(old,s,now,team)){
                     sessions.Remove(key);
                     return false;
                 }
                 string hold=old.Shown(now);
                 old.Previous=hold=="working"||hold=="thinking"?hold:"";
+                old.BackgroundUntil=0;
                 old.PendingStop=s;
                 old.FinishAt=now+FinishDelay;
                 old.Until=old.FinishAt+4.4;
                 return true;
             }
-            // Claude reports a result per call, even for simultaneous reads
+            // Claude and Antigravity report a result per call, even for simultaneous reads
             // of the same kind. Harness already joins calls in its observer.
-            var calls=old==null||old.PendingStop!=null||old.ToolExpired(now)?null:old.ClaudeTools;
+            var calls=old==null||old.PendingStop!=null||old.ToolExpired(now)?null:old.OpenCalls;
             bool afterPermission=false;
             if(s.State=="tool_end"){
-                if(old==null||!old.Running||old.PendingStop!=null)return false;
+                if(old==null||!old.Running||old.PendingStop!=null||old.Value.State=="background")return false;
                 if(s.Call!=null && calls!=null){
                     if(!calls.Remove(s.Call)||calls.Count!=0)return false;
                     afterPermission=old.Value.State=="attention";
@@ -230,7 +253,7 @@ namespace OpenPet
             string previous=old==null?"":old.Shown(now);
             if(previous!="thinking"&&previous!="working")previous="";
             bool same=old!=null&&old.PendingStop==null&&old.Value.State==s.State&&!old.ToolExpired(now);
-            bool approved=!denied&&old!=null&&old.PendingStop==null&&old.Value.State=="attention";
+            bool approved=!denied&&old!=null&&old.PendingStop==null&&old.Value.Attention;
             CancelFinishes(s,now,team);
             if(old==null&&sessions.Count>=96){
                 string first=null;double age=double.MaxValue;
@@ -240,7 +263,9 @@ namespace OpenPet
             }
             bool back=s.State=="working"||s.State=="thinking";
             double grace=!back||old==null?0:approved?now+1.05:old.Thanks;
-            double ttl=s.State=="error"?4.5:s.State=="attention"?1800:back?900:2.5;
+            double ttl=s.HarnessCommand?BackgroundLifetime:s.State=="error"?4.5:s.State=="review"?60:s.State=="attention"?1800:back?900:2.5;
+            double background=s.State=="background"?now+BackgroundLifetime:
+                old!=null&&(back||s.State=="attention"||s.State=="grateful")?old.BackgroundUntil:0;
             // A short call can start and finish between two desktop ticks.
             // Keep its three cels through the result, never through an error,
             // a cancellation or a request for input. Claude can report only
@@ -250,8 +275,8 @@ namespace OpenPet
                 typing=now+3.0/SpriteSet.Rate;
                 if(s.Agent=="claude")grace=0;
             }
-            sessions[key]=new Activity{Value=s,Time=now,Until=now+ttl,Thanks=grace,
-                Since=same?old.Since:now,Previous=previous,TypingUntil=typing,ClaudeTools=calls};
+            sessions[key]=new Activity{Value=s,Time=now,Until=Math.Max(now+ttl,background),Thanks=grace,BackgroundUntil=background,
+                Since=same?old.Since:now,Previous=previous,TypingUntil=typing,OpenCalls=calls};
             Last=s;LastAt=now;
             return true;
         }
@@ -273,7 +298,10 @@ namespace OpenPet
             Activity best=null; int highest=-1;
             foreach(var a in sessions.Values){
                 if(a.Until<=now||(agent>=0&&a.Value.AgentIndex!=agent)||a.Shown(now)=="")continue;
-                int p=a.Value.State=="attention"?4:a.Value.State=="error"?3:a.Value.State=="done"?1:2;
+                // A step/start in one session must not hide a live Harness
+                // job or slash command running on the same desktop companion.
+                int p=a.Value.Attention?5:a.Value.State=="error"?4:a.Value.State=="done"?1:
+                    a.Value.HarnessCommand||a.Value.State=="background"?3:2;
                 if(p>highest||(p==highest&&best.Time<a.Time)){best=a;highest=p;}
             }
             return best;
@@ -289,6 +317,7 @@ namespace OpenPet
         readonly Stopwatch time=Stopwatch.StartNew();
         internal double Now {get {return time.Elapsed.TotalSeconds;}}
         internal readonly Feed Events=new Feed();
+        internal readonly double?[] LastEventAt=new double?[Signal.Agents.Length];
         internal bool Hidden;
         internal Icon Logo;
         internal string PipeError="";
@@ -364,9 +393,12 @@ namespace OpenPet
                 if(Interactive)RefreshRunning(now);
                 if(!IsRunning(s.AgentIndex))return;
             }
-            if(!Events.Accept(s,now,Opt.Party))return;
+            // A valid relay message proves delivery even when the animation
+            // filter ignores it (e.g. a Stop after OpenPet was restarted).
+            LastEventAt[s.AgentIndex]=now;
+            if(!Events.Accept(s,now,Opt.Party,Opt.CodexPermissionHints))return;
             if(!Opt.Party||demoSlot==s.AgentIndex)CancelDemo();
-            if(s.State=="attention"||s.State=="error")Notify(s.State,now);
+            if(s.Attention||s.State=="error")Notify(s.Attention?"attention":s.State,now);
             if(Panel!=null&&Panel.Visible)Panel.Invalidate();
         }
         void Notify(string state,double now){
@@ -409,6 +441,7 @@ namespace OpenPet
         internal void SyncRunning(int mask){
             if(!Opt.Party||mask<0)return;
             running=mask;
+            for(int i=0;i<LastEventAt.Length;i++)if(!IsRunning(i))LastEventAt[i]=null;
             Events.RetainAgents(mask);
             for(int i=pets.Count-1;i>=0;i--){
                 var pet=pets[i];

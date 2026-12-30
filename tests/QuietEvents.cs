@@ -25,7 +25,8 @@ namespace OpenPet
             string eventName="Stop";
             foreach(string text in new[]{"","{","{}","null"})
                 check(Signal.Parse("antigravity",text,ref eventName)==null,"no phantom completion from invalid input");
-            check(Signal.Parse("antigravity","{\"fullyIdle\":false}",ref eventName).State=="thinking","non-final Stop");
+            Google(check);
+            CodexPermissionChecks(check);
 
             // A working signal is explicit tool activity, including older relays.
             foreach(string code in new[]{"0","2","3","4","5"}){
@@ -101,7 +102,112 @@ namespace OpenPet
             check(At(f,3,0)=="done"&&At(f,3,1)=="thinking","independent team lanes");
             Harness(check);
             ClaudeTools(check);
+            ClaudeBackground(check);
             Console.WriteLine("Reaction timing, old hooks, overlaps, cancellations and team mode: OK");
+        }
+        static void CodexPermissionChecks(Action<bool,string> check){
+            var f=new Feed();
+            var review=Signal.Decode(Hook("PermissionRequest","Bash").Encode());
+            check(!new Options().CodexPermissionHints&&!f.Accept(review,0)&&At(f,10)=="","silent by default even if review takes time");
+            f.Accept(Hook("UserPromptSubmit"),11);
+            var tool=Hook("PreToolUse","Bash");
+            f.Accept(tool,12);
+            check(!f.Accept(review,12.1)&&At(f,13)=="working"&&f.Last==tool,"policy checks do not replace the laptop or panel");
+            f.Accept(Hook("PostToolUse","Bash"),14);
+            check(At(f,14.4)=="thinking","auto-review does not trigger a thank-you animation");
+            f.Accept(Hook("PreToolUse","request_user_input_async"),15);
+            check(At(f,16)=="attention"&&!f.Accept(review,16.1)&&At(f,17)=="attention","explicit user questions still trigger attention");
+            f.Accept(Hook("Interrupt"),18);
+            check(f.Accept(review,19,true,true)&&At(f,20)=="attention","manual approval hints can be enabled");
+            f.DismissReviews(21);
+            check(At(f,21)==""&&f.Last==null,"turning permission hints off dismisses an existing hint");
+            check(Signal.Decode("claude|1234567890abcdef|review|0")==null,"Codex permission filter is isolated");
+        }
+        static Signal ClaudePayload(string evt,string fields){
+            var signal=Signal.Parse("claude","{\"session_id\":\"render\","+fields+"}",ref evt);
+            return Signal.Decode(signal.Encode());
+        }
+        static Signal GoogleHook(string evt,string fields){
+            var signal=Signal.Parse("antigravity","{\"conversationId\":\"gem\","+fields+"}",ref evt);
+            return Signal.Decode(signal.Encode());
+        }
+        static void Google(Action<bool,string> check){
+            const string stop="\"terminationReason\":\"NO_TOOL_CALL\",\"fullyIdle\":";
+            var start=GoogleHook("PreInvocation","\"invocationNum\":1");
+            var busy=GoogleHook("Stop",stop+"false");
+            var done=GoogleHook("Stop",stop+"true");
+            var f=new Feed();
+            f.Accept(start,0,true);
+            f.Accept(done,1,true);
+            f.Accept(busy,1.1,true);
+            f.Accept(start,5,true);
+            check(At(f,4000,2)=="working"&&f.Turns==0,"continued Antigravity work cancels a premature finish");
+            f.Accept(done,4001,true);
+            check(At(f,4001.5,2)=="working"&&At(f,4002,2)=="done"&&f.Turns==1,"fully idle root finishes once");
+            foreach(string reason in new[]{"MAX_INVOCATIONS","MAX_FORCED_INVOCATIONS","MAX_TOKEN_BUDGET_EXCEEDED","ERROR"}){
+                var limit=GoogleHook("Stop","\"terminationReason\":\""+reason+"\",\"fullyIdle\":true");
+                check(limit.State=="error","no celebration for "+reason);
+            }
+            foreach(string fields in new[]{stop+"\"false\"","\"terminationReason\":\"NO_TOOL_CALL\"",
+                stop+"true,\"rootConversationId\":\"other\"","\"terminationReason\":\"USER_CANCELED\",\"fullyIdle\":true",
+                "\"terminationReason\":\"TERMINAL_CUSTOM_HOOK\",\"fullyIdle\":true"}){
+                f=new Feed();f.Accept(start,0);f.Accept(GoogleHook("Stop",fields),1);
+                check(At(f,3)==""&&f.Turns==0,"no celebration for partial, canceled or child stop");
+            }
+            const string a="\"toolCall\":{\"name\":\"read_file\",\"id\":\"a\"}";
+            const string b="\"toolCall\":{\"name\":\"read_file\",\"id\":\"b\"}";
+            f=new Feed();
+            f.Accept(GoogleHook("PreToolUse",a),0);
+            f.Accept(GoogleHook("PreToolUse",b),.05);
+            f.Accept(GoogleHook("PostToolUse",a),.1);
+            check(!f.Accept(GoogleHook("PostToolUse",a),.2)&&At(f,20)=="working","simultaneous Google reads stay paired by ID");
+            f.Accept(GoogleHook("PostToolUse",b),21);
+            check(At(f,21.5)=="thinking","last Google read releases laptop");
+            Console.WriteLine("Antigravity parallel tool calls, background tasks and non-success stops: OK");
+        }
+        static void ClaudeBackground(Action<bool,string> check){
+            const string job="{\"type\":\"shell\",\"status\":\"running\",\"id\":\"SECRET\"}";
+            var start=Signal.Direct("claude","thinking","render","");
+            var two=ClaudePayload("Stop","\"background_tasks\":["+job+","+job+"]");
+            var one=ClaudePayload("Stop","\"background_tasks\":["+job+"]");
+            var clear=ClaudePayload("Stop","\"background_tasks\":[],\"session_crons\":[{}]");
+            var unknown=ClaudePayload("Stop","\"stop_hook_active\":false");
+            var launch=ClaudePayload("PostToolUse","\"tool_name\":\"Bash\",\"tool_response\":{\"backgroundTaskId\":\"SECRET\"}");
+            var end=ClaudePayload("PostToolUse","\"tool_name\":\"Bash\",\"tool_response\":{\"stdout\":\"SECRET\"}");
+            check(launch.State=="background"&&!launch.Encode().Contains("SECRET")&&end.State=="tool_end","only a confirmed background launch counts");
+            check(Signal.Decode("codex|1234567890abcdef|done|0|clear")==null&&
+                Signal.Decode("claude|1234567890abcdef|working|0|clear")==null,"snapshot flag is only valid on Claude Stop");
+            var f=new Feed();
+            f.Accept(start,0,true);
+            f.Accept(two,.5,true);
+            check(!f.Advance(2)&&f.Turns==0&&At(f,2,1)=="working","a response is not a finished render");
+            check(!f.Accept(end,4,true)&&At(f,310,1)=="working","late foreground result does not end a background job");
+            f.Accept(one,312,true);
+            check(!f.Accept(unknown,313,true)&&At(f,1300,1)=="working","one job remaining, even beyond normal task TTL");
+            f.Accept(Signal.Direct("codex","thinking","work",""),1301,true);
+            f.Accept(Signal.Direct("codex","done","work",""),1302,true);
+            check(At(f,1303,0)=="done"&&At(f,1303,1)=="working"&&f.Turns==1,"Codex can finish independently");
+            f.Accept(clear,1304,true);
+            check(At(f,1304.5,1)=="working"&&At(f,1305,1)=="done"&&f.Turns==2,"only the last job finishes after settling");
+            check(!f.Accept(clear,1306,true)&&!f.Advance(1308),"no double completion");
+
+            f=new Feed();f.Accept(start,0);f.Accept(clear,1);f.Accept(one,1.3);
+            check(!f.Advance(2)&&At(f,2)=="working"&&f.Turns==0,"a busy snapshot cancels queued confetti and sound");
+            f.Accept(Signal.Direct("claude","attention","render",""),3);
+            check(At(f,4)=="attention","permissions take priority during background work");
+            f.Accept(start,5);
+            check(!f.Accept(unknown,7)&&At(f,8)=="working","foreground updates preserve background evidence");
+            f.Accept(Signal.Direct("claude","idle","render",""),9);
+            check(At(f,10)==""&&!f.Accept(clear,11)&&f.Turns==0,"interrupt clears background without celebrating");
+            f.Accept(launch,12);
+            check(!f.Accept(unknown,13)&&At(f,14)=="working","missing registry cannot complete a launched job");
+            f.Accept(Signal.Direct("claude","error","render",""),15);
+            check(At(f,15)=="error"&&At(f,21)==""&&f.Turns==0,"stop failure clears a background task");
+            f.Accept(one,22);
+            check(At(f,22000)==""&&f.Turns==0,"abandoned job expires without confetti");
+            f.Accept(start,22001);f.Accept(unknown,22002);
+            check(At(f,22003)=="done"&&f.Turns==1,"legacy ordinary turns still complete");
+            Console.WriteLine("Claude background job snapshots, silent expiry and final Stop: OK");
         }
         static Signal ClaudeHook(string evt,string name="",string call=""){
             string data="{\"session_id\":\"sample\",\"hook_event_name\":\""+evt+
@@ -159,6 +265,24 @@ namespace OpenPet
             return Signal.Direct("deepseek",state,"dsh-test",tool);
         }
         static void Harness(Action<bool,string> check){
+            var jobs=new Feed();
+            var job=Signal.Decode(Signal.Direct("deepseek","background","job.render","").Encode());
+            jobs.Accept(job,0,true);
+            jobs.Accept(Dsh("thinking"),1,true);
+            check(At(jobs,3,3)=="working"&&!jobs.Accept(Dsh("done"),4,true),"a new step cannot hide a background job or finish early");
+            jobs.Accept(Dsh("attention"),6,true);
+            check(At(jobs,7,3)=="attention","approval takes priority over background tasks");
+            jobs.Accept(Dsh("working","mcp__plugin__foo"),8,true);
+            check(jobs.Last.State=="working","approved unfamiliar tool is not a legacy denial");
+            jobs.Accept(Dsh("idle"),10,true);
+            check(At(jobs,3600,3)=="working"&&jobs.Turns==0,"long-running job survives across turns");
+            jobs.Accept(Signal.Direct("deepseek","idle","job.render",""),3601,true);
+            check(At(jobs,3602,3)==""&&jobs.Turns==0,"background settlement does not impersonate a completed response");
+            jobs.Accept(Signal.Direct("deepseek","working","cmd.42.a","command"),3603,true);
+            jobs.Accept(Dsh("thinking"),3604,true);
+            check(At(jobs,3605,3)=="working"&&At(jobs,5000,3)=="working","long slash command remains visible over model steps");
+            jobs.Accept(Signal.Direct("deepseek","command_end","cmd.42.a",""),5001,true);
+            check(At(jobs,5002,3)==""&&jobs.Turns==0,"a standalone slash command always ends silently");
             foreach(string tool in new[]{"bash","pwsh","read","write","mcp__test__search","unknown_plugin"}){
                 var f=new Feed();
                 f.Accept(Dsh("thinking"),0);

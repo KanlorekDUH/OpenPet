@@ -18,9 +18,9 @@ namespace OpenPet {
         static AutoResetEvent got=new AutoResetEvent(false);
         static Signal latest;
         static string err="";
-        static void CLI(string args,string body,string expected,string output){
+        static void CLI(string args,string body,string expected,string output,string program=null){
             latest=null;got.Reset();
-            var psi=new ProcessStartInfo(executable,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            var psi=new ProcessStartInfo(program??executable,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
             using(var child=Process.Start(psi)){
                 byte[] b=Encoding.UTF8.GetBytes(body);
                 child.StandardInput.BaseStream.Write(b,0,b.Length);child.StandardInput.Close();
@@ -37,16 +37,21 @@ namespace OpenPet {
             foreach(string a in new[]{"codex","claude"}){
                 foreach(string p in new[]{"UserPromptSubmit thinking","PreToolUse working","PostToolUse tool_end","PermissionRequest attention","Interrupt idle","Stop done","SessionEnd idle"}){
                     var pair=p.Split(' ');
-                    CLI("--hook "+a,"{\"hook_event_name\":\""+pair[0]+"\",\"tool_name\":\"Bash\",\"prompt\":\"SECRET\",\"session_id\":\"SECRET\"}",pair[1],"");
+                    string expected=a=="codex"&&pair[0]=="PermissionRequest"?"review":pair[1];
+                    CLI("--hook "+a,"{\"hook_event_name\":\""+pair[0]+"\",\"tool_name\":\"Bash\",\"prompt\":\"SECRET\",\"session_id\":\"SECRET\"}",expected,"");
                 }
             }
             CLI("--hook claude","{\"hook_event_name\":\"PostToolUseFailure\"}","error","");
             CLI("--hook claude","{\"hook_event_name\":\"ElicitationResult\"}","grateful","");
-            CLI("--hook antigravity PreInvocation","{\"lastUserInput\":\"SECRET\"}","thinking","{}");
-            CLI("--hook antigravity PreToolUse","{\"toolCall\":{\"name\":\"ask_question\"}}","attention","{}");
-            CLI("--hook antigravity PostToolUse","{\"error\":\"SECRET\"}","error","{}");
-            CLI("--hook antigravity Stop","{\"terminationReason\":\"ERROR\"}","error","{\"decision\":\"stop\"}");
-            CLI("--hook antigravity Stop","{\"fullyIdle\":true}","done","{\"decision\":\"stop\"}");
+            const string stop="{\"hook_event_name\":\"Stop\",\"session_id\":\"SECRET\","+
+                "\"session_crons\":[{\"id\":\"cron-SECRET\",\"recurring\":true,\"prompt\":\"SECRET\"}],\"background_tasks\":";
+            CLI("--hook claude",stop+"[{\"id\":\"task-SECRET\",\"type\":\"shell\",\"status\":\"running\","+
+                "\"command\":\"render SECRET\",\"description\":\"SECRET\"}]}","background","");
+            Assert(!latest.BackgroundCleared,"Claude still has a running shell task");
+            CLI("--hook claude",stop+"[]}","done","");
+            Assert(latest.BackgroundCleared,"Claude confirms an empty task list despite a scheduled wakeup");
+            CLI("--hook antigravity PostToolUse","{\"conversationId\":\"SECRET\",\"toolCall\":{\"name\":\"run_command\"},\"error\":\"SECRET\"}","error","{}");
+            CLI("--hook antigravity Stop","{\"conversationId\":\"SECRET\",\"terminationReason\":\"ERROR\",\"fullyIdle\":true}","error","{\"decision\":\"stop\"}");
             foreach(string s in new[]{"working","thinking","attention","grateful","done","error","idle","tool_end","command_end"})
                 CLI("--event deepseek "+s+" SECRET pwsh","",s,"");
             Assert(latest.Activity=="4","pwsh");
@@ -514,6 +519,102 @@ namespace OpenPet {
             }
             Console.WriteLine("Import: OK");
         }
+        static Dictionary<string,object> FirstHook(object list){
+            return (Dictionary<string,object>)((System.Collections.IList)list)[0];
+        }
+        static void CodexHooks(string file,string config){
+            // Only execute the newly generated handlers from our isolated CODEX_HOME.
+            var js=new JavaScriptSerializer();
+            var root=(Dictionary<string,object>)js.DeserializeObject(config);
+            var hooks=(Dictionary<string,object>)root["hooks"];
+            string shell=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
+            foreach(string name in new[]{"UserPromptSubmit","PreModelRequest","PreToolUse","PermissionRequest"}){
+                var group=FirstHook(hooks[name]);
+                string command=(string)FirstHook(group["hooks"])["command"];
+                var data=new Dictionary<string,object>{{"hook_event_name",name},{"session_id","SECRET"},
+                    {"turn_id","test-turn"},{"model","test-model"}};
+                if(name=="UserPromptSubmit")data["prompt"]="SECRET";
+                if(name=="PreToolUse"||name=="PermissionRequest")data["tool_name"]="Bash";
+                string expected=name=="PreToolUse"?"working":name=="PermissionRequest"?"review":"thinking";
+                CLI("-NoLogo -NoProfile -NonInteractive -Command \""+command+"\"",js.Serialize(data),expected,"",shell);
+                var feed=new Feed();
+                if(name=="PermissionRequest"){
+                    Assert(!feed.Accept(latest,0,true)&&feed.Pick(5,0)==null&&feed.Last==null,"a Codex policy check is not a user-facing prompt");
+                    continue;
+                }
+                Assert(latest.Agent=="codex"&&latest.Session==Signal.Direct("codex",expected,"SECRET","").Session&&
+                    feed.Accept(latest,0,true),name+" through PowerShell and the local pipe");
+                var active=feed.Pick(.3,0);
+                Assert(active!=null&&active.Shown(.3)==expected&&feed.Pick(.3,1)==null,name+" wakes only the Codex lane");
+                var body=new Motion(184,new Rectangle(0,0,1440,900),.5,0,17){Mode="sleeping"};
+                body.Tick(.3,.03,active.Shown(.3),true);
+                Assert(body.Mode=="idle",name+" interrupts an autonomous nap");
+            }
+            // An older installation can point at the right EXE but lack the model hook.
+            hooks.Remove("PreModelRequest");
+            File.WriteAllText(file,js.Serialize(root));
+            Assert(CodingHooks.NeedsUpdate("codex",executable),"missing Codex model hook");
+            CodingHooks.Connect("codex",executable);
+            Assert(!CodingHooks.NeedsUpdate("codex",executable),"Codex model hook restored");
+            root=(Dictionary<string,object>)js.DeserializeObject(File.ReadAllText(file));
+            hooks=(Dictionary<string,object>)root["hooks"];
+            var owned=FirstHook(hooks["UserPromptSubmit"]);
+            var other=new {hooks=new[]{new {type="command",command="echo external"}}};
+            hooks["UserPromptSubmit"]=new object[]{owned,other,owned};
+            File.WriteAllText(file,js.Serialize(root));
+            Assert(CodingHooks.NeedsUpdate("codex",executable),"duplicate Codex handlers");
+            CodingHooks.Connect("codex",executable);
+            string migrated=File.ReadAllText(file);
+            Assert(!CodingHooks.NeedsUpdate("codex",executable)&&migrated.Contains("echo external"),"deduplicate only OpenPet hooks");
+            CodingHooks.Connect("codex",executable);
+            Assert(File.ReadAllText(file)==migrated,"idempotent Codex repair");
+            Console.WriteLine("Codex PowerShell hooks + migration: OK");
+        }
+        static void GoogleHooks(string config){
+            // Exercise the generated Windows commands, not a reconstruction of their arguments.
+            var root=(Dictionary<string,object>)new JavaScriptSerializer().DeserializeObject(config);
+            var hooks=(Dictionary<string,object>)root["openpet-desktop"];
+            string shell=Path.Combine(Environment.SystemDirectory,"cmd.exe");
+            Action<string,string,string> send=(name,fields,expected)=>{
+                var handler=FirstHook(hooks[name]);
+                if(name.EndsWith("ToolUse",StringComparison.Ordinal)){
+                    Assert((string)handler["matcher"]=="*","Antigravity matches every tool");
+                    handler=FirstHook(handler["hooks"]);
+                }
+                string payload="{\"hookEventName\":\""+name+"\",\"conversationId\":\"SECRET\","+
+                    "\"rootConversationId\":\"SECRET\",\"lastUserInput\":\"SECRET\","+fields+"}";
+                CLI("/D /S /C \""+handler["command"]+"\"",payload,expected,
+                    name=="Stop"?"{\"decision\":\"stop\"}":"{}",shell);
+                Assert(latest.Agent=="antigravity"&&latest.Session==Signal.Direct("antigravity","thinking","SECRET","").Session,
+                    name+" preserves the Antigravity conversation through cmd.exe");
+            };
+            send("PreInvocation","\"invocationNum\":0,\"initialNumSteps\":1","thinking");
+            var feed=new Feed();
+            Assert(feed.Accept(latest,0,true),"Antigravity starts a turn");
+            var active=feed.Pick(.3,2);
+            Assert(active!=null&&active.Shown(.3)=="thinking"&&feed.Pick(.3,0)==null,"only Gemini wakes");
+            var body=new Motion(184,new Rectangle(0,0,1440,900),.5,0,17){Mode="sleeping"};
+            body.Tick(.3,.03,active.Shown(.3),true);
+            Assert(body.Mode=="idle","Antigravity interrupts an autonomous nap");
+
+            const string tool="\"toolCall\":{\"id\":\"call-SECRET\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"SECRET\"}}";
+            send("PreToolUse",tool,"working");
+            string id=latest.Call;
+            Assert(id!=null&&id.Length==16&&id!=latest.Session,"opaque Antigravity tool ID");
+            send("PostToolUse",tool+",\"result\":\"SECRET\",\"error\":\"\"","tool_end");
+            Assert(latest.Call==id,"Antigravity result matches its tool");
+            send("PreToolUse","\"toolCall\":{\"id\":\"ask-SECRET\",\"name\":\"ask_question\",\"args\":{}}","attention");
+            const string stop="\"terminationReason\":\"NO_TOOL_CALL\",\"fullyIdle\":";
+            send("Stop",stop+"false","background");
+            Assert(!latest.BackgroundCleared&&feed.Accept(latest,1,true),"Antigravity reports background work");
+            active=feed.Pick(3600,2);
+            Assert(active!=null&&active.Shown(3600)=="working"&&!feed.Advance(3600)&&feed.Turns==0,
+                "Antigravity keeps working without a premature celebration");
+            send("Stop",stop+"true","done");
+            Assert(latest.BackgroundCleared&&feed.Accept(latest,3601,true)&&feed.Advance(3602)&&feed.Turns==1,
+                "only a fully idle Antigravity stop finishes the turn");
+            Console.WriteLine("Antigravity cmd.exe hooks + background jobs: OK");
+        }
         static void Files(string local){
             Environment.SetEnvironmentVariable("CODEX_HOME",local);Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR",local);
             foreach(string a in Signal.Agents){
@@ -527,18 +628,18 @@ namespace OpenPet {
                     else OtherHooks.Change(a,executable,add,f);
                 };
                 set(true);string config=File.ReadAllText(f);set(true);
-                if(a=="claude"){
-                    Assert(!CodingHooks.NeedsClaudeUpdate(executable),"Claude points at this version");
-                    Assert(CodingHooks.NeedsClaudeUpdate(Path.Combine(local,"OpenPet.exe")),"Claude detects moved executable");
+                if(native){
+                    Assert(!CodingHooks.NeedsUpdate(a,executable),a+" points at this version");
+                    Assert(CodingHooks.NeedsUpdate(a,Path.Combine(local,"OpenPet.exe")),a+" detects moved executable");
                     File.WriteAllText(f,config.Replace("OpenPet.exe","old\\\\OpenPet.exe"));
-                    Assert(CodingHooks.NeedsClaudeUpdate(executable),"stale Claude observer detected");
+                    Assert(CodingHooks.NeedsUpdate(a,executable),a+" stale observer detected");
                     set(true);
-                    Assert(!CodingHooks.NeedsClaudeUpdate(executable),"Claude hook migration");
+                    Assert(!CodingHooks.NeedsUpdate(a,executable),a+" hook migration");
                 }
                 if(yaml){
                     string module=Path.Combine(local,"openpet-desktop.mjs");
                     string current=File.ReadAllText(module);
-                    Assert(current.Contains("observer v2")&&current.Contains("case 'tool/result'"),"Harness observer embedded");
+                    Assert(current.Contains("observer v3")&&current.Contains("case 'tool/result'")&&current.Contains("job/settled"),"Harness observer embedded");
                     string legacy=OtherHooks.LegacyProgram(executable);
                     File.WriteAllText(module,legacy+"// user change");
                     bool protectedFile=false;
@@ -554,8 +655,19 @@ namespace OpenPet {
                 }
                 Assert(config==File.ReadAllText(f),a+" idempotency");
                 Assert(native?CodingHooks.IsInstalled(a):OtherHooks.ReadTarget(a,f)!=null,a+" configured");
+                if(a=="codex")CodexHooks(f,config);
+                if(a=="antigravity"){
+                    GoogleHooks(config);
+                    Assert(!OtherHooks.NeedsGoogleUpdate(executable,f),"Antigravity points at this version");
+                    File.WriteAllText(f,config.Replace("OpenPet.exe","old\\\\OpenPet.exe"));
+                    Assert(OtherHooks.NeedsGoogleUpdate(executable,f),"stale Antigravity observer detected");
+                    set(true);
+                    Assert(!OtherHooks.NeedsGoogleUpdate(executable,f)&&OtherHooks.ReadTarget(a,f)==executable,
+                        "Antigravity observer repointed to this version");
+                }
                 set(false);
                 string after=File.ReadAllText(f);
+                if(a=="codex")Assert(after.Contains("echo external")&&!CodingHooks.NeedsUpdate(a,executable),"Codex disconnect preserves third-party hooks");
                 Assert(after.Contains(yaml?"# my profile":"preserved")&&!after.Contains("openpet-desktop")&&!after.Contains("OpenPet.exe"),a+" disconnect");
                 Assert(Directory.GetFiles(local,Path.GetFileName(f)+".openpet-*.bak").Length>=1,a+" backup");
             }
@@ -568,7 +680,7 @@ namespace OpenPet {
                 executable=Path.GetFullPath(args[0]); string dir=Path.GetFullPath(args[1]);
                 if(!File.Exists(executable)||Directory.Exists(dir))throw new Exception("Expected existing EXE and new folder");
                 Directory.CreateDirectory(dir);
-                Timing(); QuietEvents.Check(Assert); Files(dir);Assets(dir); Pipes(); Layers(); QuietMotion.Check(Assert);
+                Timing(); QuietEvents.Check(Assert); Pipes(); Files(dir);Assets(dir); Layers(); QuietMotion.Check(Assert);
                 TeamChecks.Check(Assert);
                 EdgeTrips.Check(Assert);
                 CharacterProfiles(dir);

@@ -15,12 +15,15 @@ namespace OpenPet
     internal sealed class Signal
     {
         internal readonly string Agent, Session, State, Activity, Call;
+        internal readonly bool BackgroundCleared;
         internal bool ShowQuickTools { get { return Agent=="deepseek"||Agent=="claude"; } }
         internal readonly long Stamp;
         internal static readonly string[] Agents = { "codex", "claude", "antigravity", "deepseek" };
         internal static readonly string[] Titles = { "Codex", "Claude Code", "Antigravity", "DeepSeek Harness" };
-        internal static readonly string[] States = { "idle","thinking","working","attention","grateful","done","error","surprised","tool_end","command_end" };
-        internal static readonly string[] Work = { "Working", "Writing code", "Reading files", "Searching", "Running a command", "Running tests" };
+        internal static readonly string[] States = { "idle","thinking","working","attention","grateful","done","error","surprised","tool_end","command_end","background","review" };
+        internal bool Attention {get{return State=="attention"||State=="review";}}
+        internal static readonly string[] Work = { "Working", "Writing code", "Reading files", "Searching", "Running a command", "Running tests", "Using a tool", "Running a slash command" };
+        internal bool HarnessCommand { get {return Agent=="deepseek"&&State=="working"&&Activity=="7";} }
         internal int AgentIndex { get { return Array.IndexOf(Agents,Agent); } }
         internal string Title { get { return AgentIndex < 0 ? "OpenPet" : Titles[AgentIndex]; } }
         internal string Caption
@@ -28,8 +31,10 @@ namespace OpenPet
             get {
                 switch (State) {
                     case "thinking": return "Thinking";
+                    case "background": return "Working in the background";
                     case "working": return Work[int.Parse(Activity)];
                     case "attention": return "Needs your input";
+                    case "review": return "Checking permissions";
                     case "grateful": return "Input received";
                     case "done": return "Done";
                     case "error": return "Error";
@@ -38,10 +43,11 @@ namespace OpenPet
                 }
             }
         }
-        internal Signal(string agent,string id,string state,string activity,string call=null) {
+        internal Signal(string agent,string id,string state,string activity,string call=null,bool backgroundCleared=false) {
             Agent=agent; Session=id; State=state; Activity=activity; Call=call; Stamp=Stopwatch.GetTimestamp();
+            BackgroundCleared=backgroundCleared;
         }
-        internal string Encode() { return Agent+"|"+Session+"|"+State+"|"+Activity+(Call==null?"":"|"+Call); }
+        internal string Encode() { return Agent+"|"+Session+"|"+State+"|"+Activity+(BackgroundCleared?"|clear":Call==null?"":"|"+Call); }
         static bool ValidTag(string tag){
             if(tag.Length!=16)return false;
             foreach(char c in tag)if(!Uri.IsHexDigit(c))return false;
@@ -50,12 +56,17 @@ namespace OpenPet
         internal static Signal Decode(string text) {
             if (text=="open") return new Signal("ui","","open","0");
             var a=text.Split('|');
-            // Older observers send four fields. Only paired Claude tool hooks
-            // may append an opaque correlation token, never the raw tool ID.
+            // Older observers send four fields. Claude and Antigravity can append an opaque
+            // tool token OR confirmation that its job registry was empty.
             if (a.Length!=4 && a.Length!=5) return null;
             if (Array.IndexOf(Agents,a[0])<0 || Array.IndexOf(States,a[2])<0 || !ValidTag(a[1]) ||
                 a[3].Length!=1 || a[3][0]<'0' || a[3][0]-'0'>=Work.Length) return null;
-            if (a.Length==5 && (a[0]!="claude" || (a[2]!="working"&&a[2]!="tool_end") || !ValidTag(a[4]))) return null;
+            bool paired=a[0]=="claude"||a[0]=="antigravity";
+            if(a[2]=="review"&&a[0]!="codex")return null;
+            if(a[2]=="background"&&!paired&&a[0]!="deepseek")return null;
+            if(a.Length==5&&paired&&a[2]=="done"&&a[4]=="clear")
+                return new Signal(a[0],a[1],a[2],a[3],null,true);
+            if (a.Length==5 && (!paired || (a[2]!="working"&&a[2]!="tool_end") || !ValidTag(a[4]))) return null;
             return new Signal(a[0],a[1],a[2],a[3],a.Length==5?a[4]:null);
         }
         static string Tag(string id) {
@@ -93,8 +104,16 @@ namespace OpenPet
             return "";
         }
         internal static Signal Direct(string a,string state,string id,string tool) {
-            if (Array.IndexOf(Agents,a)<0 || Array.IndexOf(States,state)<0) return null;
-            return new Signal(a,Tag(id),state,Tool(tool));
+            if (Array.IndexOf(Agents,a)<0 || Array.IndexOf(States,state)<0 || (state=="background"&&a=="codex")||
+                (state=="review"&&a!="codex")) return null;
+            string category=Tool(tool);
+            if(a=="deepseek"&&state=="working"){
+                // The old relay used an empty name to signal a denial. An
+                // approved plugin with an unfamiliar name is still real work.
+                if(category=="0"&&tool.Length!=0)category="6";
+                if(tool=="command"&&id.StartsWith("cmd.",StringComparison.Ordinal))category="7";
+            }
+            return new Signal(a,Tag(id),state,category);
         }
         internal static Signal Parse(string agent,string json,ref string evt) {
             var js = new JavaScriptSerializer {MaxJsonLength=4194304, RecursionLimit=70};
@@ -107,36 +126,88 @@ namespace OpenPet
             string sess=Field(data,"session_id","sessionId","conversationId");
             string name=Field(data,"tool_name","toolName");
             object call;
-            if (data!=null && data.TryGetValue("toolCall",out call)) name=Field(call as IDictionary<string,object>,"name");
+            string googleCall="";
+            if(data.TryGetValue("toolCall",out call)){
+                var googleTool=call as IDictionary<string,object>;
+                name=Field(googleTool,"name");
+                googleCall=Field(googleTool,"id");
+            }
             string state;
             switch(evt) {
+                case "PreModelRequest":
+                    // A main-thread attempt (including a retry) is fresh evidence
+                    // of work even if OpenPet missed the original prompt. Child
+                    // requests share the session and must not mask a permission
+                    // prompt. Background compaction can run outside a turn.
+                    if(agent!="codex"||sess.Length==0||Field(data,"agent_id","agentId").Length!=0||
+                       Field(data,"kind")=="background_compaction")return null;
+                    state="thinking";break;
                 case "UserPromptSubmit": case "PreInvocation": case "PreCompact": state="thinking"; break;
                 case "PreToolUse":
                     var t=name.ToLowerInvariant();
                     if(t.Length==0)return null;
                     state=t=="ask_user"||t=="ask_user_question"||t=="ask_question"||t=="askuserquestion"||t=="request_user_input"||t=="request_user_input_async"||t=="exitplanmode" ? "attention":"working"; break;
                 case "PostToolUse":
-                    state=(Field(data,"error").Length>0 || (data!=null && data.TryGetValue("tool_response",out call) && IsFailure(call)))?"error":"tool_end";
+                    data.TryGetValue("tool_response",out call);
+                    state=Field(data,"error").Length>0 || IsFailure(call)?"error":"tool_end";
+                    if(agent=="claude"&&state=="tool_end"&&LaunchedJob(name,call))state="background";
                     break;
-                case "Elicitation": case "PermissionRequest": state="attention";break;
+                case "PermissionRequest":
+                    // This Codex hook runs BEFORE a decision. A policy or an
+                    // automatic reviewer may resolve it with no visible prompt.
+                    state=agent=="codex"?"review":"attention";break;
+                case "Elicitation": state="attention";break;
                 case "Notification": if (Field(data,"notification_type")!="permission_prompt") return null; state="attention";break;
                 case "ElicitationResult": state=Field(data,"action")=="cancel"?"idle":"grateful";break;
                 case "PostToolUseFailure": case "StopFailure": state="error";break;
                 case "Stop":
                     string reason=Field(data,"terminationReason");
-                    if(reason=="USER_CANCELED") state="idle";
+                    if(agent=="antigravity"){
+                        // The end of an invocation isn't necessarily the end of
+                        // the root conversation or its asynchronous commands.
+                        string root=Field(data,"rootConversationId");
+                        if((root!=""&&root!=sess)||reason=="USER_CANCELED"||reason=="TERMINAL_CUSTOM_HOOK")state="idle";
+                        else if(reason=="ERROR"||reason.StartsWith("MAX_",StringComparison.Ordinal)||Field(data,"error").Length>0)state="error";
+                        else if(!data.TryGetValue("fullyIdle",out call)||!(call is bool))state="idle";
+                        else if(!(bool)call)state="background";
+                        else if(reason=="NO_TOOL_CALL"||reason=="TERMINAL_STEP_TYPE"||reason=="INJECTED_RESPONSE"||reason=="")
+                            return new Signal(agent,Tag(sess),"done","0",null,true);
+                        else state="idle";
+                    }
+                    else if(reason=="USER_CANCELED") state="idle";
                     else if(reason=="ERROR"||Field(data,"error").Length>0) state="error";
                     else if(data!=null && data.TryGetValue("fullyIdle",out call) && false.Equals(call)) state="thinking";
+                    else if(agent=="claude" && data.TryGetValue("background_tasks",out call) && call is System.Collections.IList){
+                        // Stop ends a response, not necessarily the work. The
+                        // registry lists in-flight tasks, unlike session_crons.
+                        // Only a busy/clear bit leaves this process.
+                        if(((System.Collections.IList)call).Count==0)
+                            return new Signal(agent,Tag(sess),"done","0",null,true);
+                        state="background";
+                    }
                     else state="done";
                     break;
                 case "SessionEnd": case "Interrupt": state="idle";break;
                 default: return null;
             }
-            if(agent=="claude"&&(state=="working"||state=="tool_end")){
-                string use=Field(data,"tool_use_id","toolUseId");
+            if((agent=="claude"||agent=="antigravity")&&(state=="working"||state=="tool_end")){
+                string use=agent=="antigravity"?googleCall:Field(data,"tool_use_id","toolUseId");
                 if(use.Length>0)return new Signal(agent,Tag(sess),state,Tool(name),Tag(use));
             }
             return Direct(agent,state,sess,name);
+        }
+        static bool LaunchedJob(string name,object response){
+            var result=response as IDictionary<string,object>;
+            // A request to run in the background is not proof of a launch.
+            // Only use the tool's structured result, never stdout or a prompt.
+            switch(name.ToLowerInvariant()){
+                case "bash":case "powershell":case "monitor":
+                    return Field(result,"backgroundTaskId","background_task_id").Length>0;
+                case "agent":case "task":
+                    string status=Field(result,"status");
+                    return status=="async_launched"||status=="remote_launched";
+                default:return false;
+            }
         }
         static bool IsFailure(object response) {
             var o=response as IDictionary<string,object>; object b;
