@@ -20,7 +20,7 @@ namespace OpenPet
         readonly Headpat previewPat=new Headpat();
         PointF? click;
         bool[] setup=new bool[4];
-        bool updateHarness;
+        readonly bool[] updates=new bool[4];
         string[] status={"Not connected","Not connected","No configuration found","No configuration found"};
         bool autorun;
         Options opt;
@@ -149,20 +149,20 @@ namespace OpenPet
             Color accent=Palette.Accents[theme];
             Box(r,chosen?Palette.Dark[theme]:hit?line:card,12);
             Outline(r,chosen?accent:hit?dim:line,12,chosen?1.6f:1);
-            int x=r.X+26,y=r.Y+r.Height/2;
-            Palette.Dot(g,Color.FromArgb(52,accent),x,y,19);
+            int x=r.X+r.Width/2,y=r.Y+22;
+            Palette.Dot(g,Color.FromArgb(52,accent),x,y,18);
             var keep=g.Save();
             using(var disc=new GraphicsPath()){
-                disc.AddEllipse(x-19,y-19,38,38);
+                disc.AddEllipse(x-18,y-18,36,36);
                 g.SetClip(disc,CombineMode.Intersect);
             }
             g.TranslateTransform(x,y);
             g.ScaleTransform(.48f,.48f);
-            g.TranslateTransform(-160,id==1?-67:-64);
+            g.TranslateTransform(-160,id==3?-51:id==1?-67:-64);
             PetArt.Portrait(g,id);
             g.Restore(keep);
-            L(PetArt.Titles[id],r.X+49,r.Y,r.Width-68,r.Height,14,chosen?white:soft,true,false);
-            if(chosen)Palette.Check(g,accent,r.Right-14,y);
+            L(PetArt.Titles[id],r.X+1,r.Y+41,r.Width-2,21,13,chosen?white:soft,true,true);
+            if(chosen)Palette.Check(g,accent,r.Right-14,r.Y+14);
         }
         void Characters(){
             int i=opt.Party?view:opt.Character;
@@ -195,7 +195,7 @@ namespace OpenPet
             L(meta,361,140,432,25,14,PetArt.Errors[i]==null?accent:Palette.Peach,true,false);
             int stride=(433+8)/PetArt.Ids.Length;
             for(int id=0;id<PetArt.Ids.Length;id++)
-                CharacterCard(i,id,R(363+stride*id,173,stride-8,60));
+                CharacterCard(i,id,R(363+stride*id,170,stride-8,66));
             L(opt.Party?"ASSIGN TO AGENT":"PROFILE  /  REACTS TO ALL AGENTS",362,240,429,21,12,dim,true,false);
             for(int j=0;j<4;j++){
                 int k=j,x=363+j%2*222,y=265+j/2*45;
@@ -205,11 +205,11 @@ namespace OpenPet
                 var tone=Palette.Accents[j];
                 Box(r,on?Palette.Dark[j]:hit?line:card,10);
                 Outline(r,on?tone:line,10,1.2f);
-                Palette.Dot(g,tone,x+14,y+20,4);
+                if(on)Palette.Check(g,tone,x+15,y+20);
+                else Palette.Dot(g,tone,x+15,y+20,4);
                 string agent=j==3?"DeepSeek":Signal.Titles[j];
-                L(agent,x+23,y,92,39,13,on?white:soft,true,false);
-                L(PetArt.Names[j],x+118,y,70,39,12,on?white:dim,false,false);
-                if(on)Palette.Check(g,tone,x+193,y+20);
+                L(agent,x+25,y,87,39,13,on?white:soft,true,false);
+                L(PetArt.Names[j],x+113,y,95,39,12,on?white:dim,false,false);
             }
             Button("Load PNG or pack…",R(363,356,252,42),()=>Import(i),false,false,14);
             Button(PetArt.Slots[i]==null&&PetArt.Errors[i]==null?(host!=null&&host.Showing?"Stop preview":"Play animations"):"Restore built-in",R(627,356,169,42),()=>{
@@ -244,18 +244,22 @@ namespace OpenPet
                 setup[i]=i<2?CodingHooks.IsInstalled(agent):OtherHooks.IsInstalled(agent);
                 status[i]=i<2?CodingHooks.Status(agent):OtherHooks.Status(agent);
             }
-            updateHarness=false;
-            if(setup[3])try{
-                updateHarness=OtherHooks.NeedsHarnessUpdate(Application.ExecutablePath,OtherHooks.ConfigPath("deepseek"));
-                if(updateHarness)status[3]="Update available";
-            }catch(IOException){status[3]="Check the configuration";}
+            foreach(int i in new[]{1,3}){
+                updates[i]=false;
+                if(!setup[i])continue;
+                try{
+                    updates[i]=i==1?CodingHooks.NeedsClaudeUpdate(Application.ExecutablePath):
+                        OtherHooks.NeedsHarnessUpdate(Application.ExecutablePath,OtherHooks.ConfigPath("deepseek"));
+                    if(updates[i])status[i]="Update available";
+                }catch(IOException){status[i]="Check the configuration";}
+            }
         }
         void Connect(int i,bool update=false) {
             try {
                 string a=Signal.Agents[i],title=Signal.Titles[i],exe=Application.ExecutablePath;
                 string path=i<2?CodingHooks.ConfigPath(a):OtherHooks.ConfigPath(a);
                 bool add=update||!setup[i];
-                string intro=update?"Update the DeepSeek Harness connection?":
+                string intro=update?"Update the "+title+" connection?":
                     add?"Connect OpenPet to "+title+"?":"Disconnect OpenPet from "+title+"?";
                 string note=add?"The agent will run this file when events occur:\n"+exe+
                      "\n\nOpenPet processes events locally and does not save prompts or code. Keep the executable in this folder while connected.":
@@ -281,7 +285,7 @@ namespace OpenPet
                 Box(R(48,y+19,44,44),Palette.Dark[i],12);
                 L(glyph[i],48,y+18,44,44,21,accent,true,true);
                 L(Signal.Titles[i],105,y+10,211,30,17,white,true,false);
-                bool update=i==3&&updateHarness;
+                bool update=updates[i];
                 L(status[i],321,y+11,update?230:335,29,13,setup[i]?mint:dim,false,false);
                 L(Notes[i],105,y+39,update?442:550,30,13,soft,false,false);
                 if(update)Button("Update",R(563,y+22,92,38),()=>Connect(k,true),true,false,14);

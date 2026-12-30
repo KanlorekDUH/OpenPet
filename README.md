@@ -1,7 +1,7 @@
-# OpenPet 0.4.0
+# OpenPet 0.5.0
 
-OpenPet is a Windows desktop companion. Choose **Astra 6**, **Gemini 4** or **Claude 5**.
-All three type on a laptop during file edits, wave when a coding agent needs you,
+OpenPet is a Windows desktop companion. Choose **Astra 6**, **Gemini 4**, **Claude 5** or **DeepSeek V4.1**.
+All four type on a laptop during file edits, wave when a coding agent needs you,
 and celebrate when the task finishes. You can also use OpenPet offline
 without connecting an agent.
 
@@ -16,30 +16,32 @@ root and run:
 ```
 
 The build uses the C# compiler included with .NET Framework. Only
-`OpenPet.exe` is needed to run all three built-in characters. To update an existing
+`OpenPet.exe` is needed to run all four built-in characters. To update an existing
 installation, right-click the tray icon, choose **Exit OpenPet**, and replace
 the executable in its original folder.
 
 ## Choose a character
 
 1. Open **Characters** and select a profile, such as **Codex**.
-2. Select **Astra 6**, **Gemini 4** or **Claude 5** above the profiles. The choice is saved
+2. Select a character above the profiles. The choice is saved
    for that profile. Use **Play animations** to preview the character.
 3. With **Team mode** off, your chosen character responds to every connected
    agent. Turn it on to assign a different character to each agent.
 
-On a fresh install, Claude Code starts with Claude 5, Antigravity with Gemini 4,
-and the other profiles with Astra 6. Updating preserves saved character choices.
-To try Claude 5 after updating, select any profile and click **Claude 5**.
-Look for the **Opus 5.6** shirt and the glasses adjustment after a task finishes.
-The shirt is part of the artwork, not a model selector.
+On a fresh install, Codex starts with Astra 6, Claude Code with Claude 5,
+Antigravity with Gemini 4 and DeepSeek Harness with DeepSeek V4.1.
+Updating preserves your saved assignments and custom packs.
+
+To try **DeepSeek V4.1** after updating, select any profile and click her portrait.
+Try **Success** for her signature raised finger or **Headpat** to see her tail wag.
+The shirt labels are part of the artwork and do not change your agent's model.
 
 Use **Load PNG or pack…** for custom artwork. Switching back to a built-in
 character removes the link for that profile, not the original file.
 
 ## Headpats
 
-**Settings → Headpats** is on by default for all three characters. Give a
+**Settings → Headpats** is on by default for all four characters. Give a
 short left-click on the head to pet your companion. Click again to keep
 petting. Each character has a different reaction, and other team members
 continue what they were doing.
@@ -62,7 +64,7 @@ continue what they were doing.
 - Open **Settings** to choose a size and monitor or turn on click-through.
   The tray icon still opens the panel when click-through is on.
 
-All three characters change poses at **4 fps** while desktop movement runs independently.
+All four characters change poses at **4 fps** while desktop movement runs independently.
 The build embeds the illustrated PNG sheets in `src`. The typing loop keeps
 the screen, hair and outfit pixel-stable between keystrokes.
 The characters use gestures, not speech bubbles. The floating **Zzz** appears
@@ -71,10 +73,10 @@ during naps.
 ## When characters react
 
 - Shell commands and tool calls bring out the laptop. Thinking alone does not.
-  Codex, Claude Code and Antigravity keep a 250 ms delay to filter short bursts.
-  DeepSeek Harness shows even quick calls for at least three animation frames.
-  It keeps the laptop out until the last parallel tool finishes. Requests for
-  input, errors and cancellations take priority.
+  Codex and Antigravity keep a 250 ms delay to filter short bursts.
+  Claude Code and DeepSeek Harness show even quick calls for three animation
+  frames (750 ms). Parallel calls keep the laptop out until the last result.
+  Requests for input, errors and cancellations take priority.
 - OpenPet uses tool names and event metadata, not command lines, prompts or file contents.
 - After a stop signal, OpenPet waits 900 ms for work to resume before playing
   confetti or a completion sound. A cancellation clears the pending reaction.
@@ -100,10 +102,10 @@ during naps.
    By default, one character reacts to all agents. Turn on **Team mode**
    under **Characters** for a separate character per agent.
 
-**Updating DeepSeek Harness from an older release?** Open **Agents** and
-select **Update** next to **DeepSeek Harness**, then restart the harness.
-This refreshes the local observer and its executable path, with a backup.
-The button only appears if the observer or the path needs an update.
+**Updating from an older release?** If **Agents** shows **Update** next to
+**Claude Code** or **DeepSeek Harness**, use it to point the connection at the
+current executable. This backs up the old configuration. Start a new Claude
+Code session or restart the harness after updating its connection.
 
 Before moving or removing the executable, use **Agents → Disconnect** for
 each connected tool. Closing the panel only hides it.

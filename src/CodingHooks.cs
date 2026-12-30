@@ -110,7 +110,15 @@ namespace OpenPet
             return root;
         }
 
-        static int Inspect(string agent)
+        // A previous release may still be installed next to this one.
+        // Count only our exact command groups; never rewrite third-party hooks.
+        internal static bool NeedsClaudeUpdate(string exe)
+        {
+            int count = Inspect("claude", exe);
+            return count != 0 && count != Claude.Length;
+        }
+
+        static int Inspect(string agent, string expectedPath = null)
         {
             byte[] ignored;
             var root = Read(ConfigPath(agent), out ignored);
@@ -120,8 +128,17 @@ namespace OpenPet
                 foreach (var ev in agent == "codex" ? Codex : Claude) {
                     var list = hooks.Get(ev);
                     if (list == null || list.Kind != '[') continue;
-                    foreach (var group in list.Children)
-                        if (Owner(group, agent, ev) != null) { count++; break; }
+                    bool found = false;
+                    foreach (var group in list.Children) {
+                        string path = Owner(group, agent, ev);
+                        if (path == null) continue;
+                        // A duplicate must not mask a missing event.
+                        if (expectedPath != null && (found || !String.Equals(path, expectedPath, StringComparison.OrdinalIgnoreCase)))
+                            return -1; // owned hooks need migration
+                        found = true;
+                        if (expectedPath == null) break;
+                    }
+                    if (found) count++;
                 }
             }
             return count;

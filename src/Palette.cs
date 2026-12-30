@@ -13,10 +13,11 @@ namespace OpenPet
         internal static Color C(int rgb){return Color.FromArgb(255,(rgb>>16)&255,(rgb>>8)&255,rgb&255);}
         internal static readonly Color Bg=C(0x12141e), Surface=C(0x1d2030),Line=C(0x303447),Ink=C(0xf6f5ff),Soft=C(0xb4b8ce),Muted=C(0x999fb8);
         internal static readonly Color Mint=C(0x75edce),Lilac=C(0xc3acff),Peach=C(0xffad86),Blue=C(0x83c5ff),Gold=C(0xffd686);
-        internal static readonly Color[] Accents={Mint,Lilac,Peach,Blue};
-        internal static readonly Color[] Dark={C(0x214942),C(0x393059),C(0x513039),C(0x222f57)};
+        internal static readonly Color[] Accents={Mint,Lilac,Peach,Blue,C(0x9dabff)};
+        internal static readonly Color[] Dark={C(0x214942),C(0x393059),C(0x513039),C(0x222f57),C(0x293775)};
         // Character colors follow the artwork, not the assigned agent slot.
-        internal static int Theme(int character){return character==2?2:character==1?3:1;}
+        static readonly int[] CharacterThemes={1,3,2,4};
+        internal static int Theme(int character){return CharacterThemes[character];}
         internal static GraphicsPath Round(RectangleF r,float radius) {
             var p=new GraphicsPath();
             float d=Math.Min(Math.Min(r.Width,r.Height),radius*2);

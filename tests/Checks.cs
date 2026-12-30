@@ -69,6 +69,8 @@ namespace OpenPet {
         static void Layers(){
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             using(var host=new Host(new Options())) {
+                PetArt.Load(host.Opt);
+                ClaudeLaptop(host);
                 for(int n=0;n<4;n++){
                     host.Opt.Size=new[]{112,184,268,320}[n];host.Opt.Through=n==0;
                     using(var pet=new DesktopPet(host,n,n)){
@@ -81,6 +83,26 @@ namespace OpenPet {
                 }
             }
             Console.WriteLine("Layered HWNDs: OK");
+        }
+        static void ClaudeLaptop(Host host){
+            // Both CLI invocations finish before the first desktop tick.
+            string payload="{\"hook_event_name\":\"EVENT\",\"tool_name\":\"Bash\",\"session_id\":\"SECRET\","+
+                "\"tool_use_id\":\"toolu_SECRET\",\"tool_input\":{\"command\":\"SECRET\"}}";
+            CLI("--hook claude",payload.Replace("EVENT","PreToolUse"),"working","");
+            Assert(latest.Call!=null&&latest.Call.Length==16&&host.Events.Accept(latest,0),"Claude call ID token");
+            CLI("--hook claude",payload.Replace("EVENT","PostToolUse"),"tool_end","");
+            Assert(host.Events.Accept(latest,.04),"Claude result paired");
+            Assert(Signal.Decode("claude|1234567890abcdef|working|4|toolu_SECRET")==null,"reject raw tool IDs");
+            using(var pet=new DesktopPet(host,1,1)){
+                var ids=new HashSet<int>();
+                foreach(double t in new[]{.1,.35,.60}){
+                    var a=host.Events.Pick(t,pet.Assigned);
+                    Assert(a!=null&&a.Shown(t)=="working","Claude hook to desktop before first tick");
+                    pet.DrawAt(t,a.Shown(t));
+                    ids.Add(PetArt.Character(1).Select(pet.CurrentArt,t-.1,false));
+                }
+                Assert(ids.SetEquals(new[]{16,17,18}),"Claude renders three typing poses after a 40 ms call");
+            }
         }
         static int AlphaEdge(Bitmap b,string edge,int fromRow,int toRow){
             var bd=b.LockBits(new Rectangle(0,0,b.Width,b.Height),ImageLockMode.ReadOnly,PixelFormat.Format32bppPArgb);
@@ -318,7 +340,11 @@ namespace OpenPet {
                         }
                     }
                 }
-                if(PetArt.Character(0) is Claude){
+                if(PetArt.Character(0) is DeepSeek){
+                    CheckLoop(pet,"working",1,16,new RectangleF(124,126,65,28),new RectangleF(95,185,76,66));
+                    CheckLoop(pet,"idle",6,24,new RectangleF(129,47,58,27),new RectangleF(145,66,29,17));
+                    CheckLoop(pet,"thinking",1,16,new RectangleF(127,48,59,26),RectangleF.Empty);
+                }else if(PetArt.Character(0) is Claude){
                     CheckLoop(pet,"working",1,16,new RectangleF(132,135,61,34),new RectangleF(103,211,74,46));
                     CheckLoop(pet,"idle",6,24,new RectangleF(136,50,53,28),new RectangleF(149,66,29,23));
                     CheckLoop(pet,"thinking",1,16,new RectangleF(136,46,54,31),RectangleF.Empty);
@@ -401,8 +427,15 @@ namespace OpenPet {
             var json=new JavaScriptSerializer();
             var fresh=new Options();
             PetArt.Load(fresh);
-            Assert(PetArt.Ids.Length==3&&PetArt.Names.Length==4,"three characters and four agent slots");
-            Assert(PetArt.Names[0]=="Astra 6"&&PetArt.Names[1]=="Claude 5"&&PetArt.Names[2]=="Gemini 4"&&PetArt.Names[3]=="Astra 6","initial agent defaults");
+            Assert(PetArt.Ids.Length==4&&PetArt.Names.Length==4,"four characters and four agent slots");
+            Assert(PetArt.Names[0]=="Astra 6"&&PetArt.Names[1]=="Claude 5"&&PetArt.Names[2]=="Gemini 4"&&PetArt.Names[3]=="DeepSeek V4.1","initial agent defaults");
+            Assert(PetArt.Character(3).Select("done",3,false)==15,"DeepSeek holds the raised finger");
+            var prior=json.Deserialize<Options>("{\"BuiltIns\":[\"astra6\",\"claude5\",\"gemini4\",\"astra6\"]}");
+            PetArt.Load(prior);
+            Assert(PetArt.Names[3]=="Astra 6","0.4.0 DeepSeek assignment stays unchanged");
+            PetArt.Select(prior,1,3);
+            PetArt.Load(json.Deserialize<Options>(json.Serialize(prior)));
+            Assert(prior.BuiltIns[1]=="deepseek41"&&PetArt.Character(1) is DeepSeek&&PetArt.Names[3]=="Astra 6","DeepSeek on a different profile survives restart");
             var upgrade=json.Deserialize<Options>("{\"BuiltIns\":[\"gemini4\",\"astra6\",\"astra6\",\"gemini4\"]}");
             PetArt.Load(upgrade);
             Assert(PetArt.Names[1]=="Astra 6"&&PetArt.Names[3]=="Gemini 4","0.3.1 assignments are never overwritten");
@@ -494,6 +527,14 @@ namespace OpenPet {
                     else OtherHooks.Change(a,executable,add,f);
                 };
                 set(true);string config=File.ReadAllText(f);set(true);
+                if(a=="claude"){
+                    Assert(!CodingHooks.NeedsClaudeUpdate(executable),"Claude points at this version");
+                    Assert(CodingHooks.NeedsClaudeUpdate(Path.Combine(local,"OpenPet.exe")),"Claude detects moved executable");
+                    File.WriteAllText(f,config.Replace("OpenPet.exe","old\\\\OpenPet.exe"));
+                    Assert(CodingHooks.NeedsClaudeUpdate(executable),"stale Claude observer detected");
+                    set(true);
+                    Assert(!CodingHooks.NeedsClaudeUpdate(executable),"Claude hook migration");
+                }
                 if(yaml){
                     string module=Path.Combine(local,"openpet-desktop.mjs");
                     string current=File.ReadAllText(module);

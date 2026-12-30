@@ -100,7 +100,60 @@ namespace OpenPet
             f.Accept(stop,2,true);
             check(At(f,3,0)=="done"&&At(f,3,1)=="thinking","independent team lanes");
             Harness(check);
+            ClaudeTools(check);
             Console.WriteLine("Reaction timing, old hooks, overlaps, cancellations and team mode: OK");
+        }
+        static Signal ClaudeHook(string evt,string name="",string call=""){
+            string data="{\"session_id\":\"sample\",\"hook_event_name\":\""+evt+
+                "\",\"tool_name\":\""+name+"\",\"tool_use_id\":\""+call+"\"}";
+            string eventName="";
+            return Signal.Decode(Signal.Parse("claude",data,ref eventName).Encode());
+        }
+        static void ClaudeTools(Action<bool,string> check){
+            foreach(string tool in new[]{"Bash","PowerShell","Edit","Read","Glob","Grep","mcp__demo__tool","Agent"}){
+                var f=new Feed();
+                f.Accept(ClaudeHook("UserPromptSubmit"),0);
+                check(At(f,.4)=="thinking","Claude does not type on a prompt");
+                f.Accept(ClaudeHook("PreToolUse",tool,"one"),1);
+                f.Accept(ClaudeHook("PostToolUse",tool,"one"),1.012);
+                check(At(f,1.02,1)=="working"&&At(f,1.02,3)=="","short Claude tool in the right lane: "+tool);
+                check(At(f,1.74)=="working"&&At(f,1.76)=="thinking","Claude holds exactly three cels: "+tool);
+            }
+            var feed=new Feed();
+            var read=ClaudeHook("PreToolUse","Read","first");
+            var result=ClaudeHook("PostToolUse","Read","first");
+            check(!feed.Accept(result,0),"orphan Claude result");
+            feed.Accept(read,1);
+            check(!feed.Accept(read,1.01),"duplicate Claude start");
+            feed.Accept(ClaudeHook("PreToolUse","Read","second"),1.05);
+            feed.Accept(ClaudeHook("PreToolUse","Bash","third"),1.1);
+            feed.Accept(ClaudeHook("PostToolUse","Bash","third"),2);
+            feed.Accept(result,3);
+            check(!feed.Accept(result,4)&&At(feed,14)=="working","parallel Claude calls, including two reads");
+            feed.Accept(ClaudeHook("PostToolUse","Read","second"),15);
+            check(At(feed,15.3)=="thinking","last Claude result releases laptop");
+            feed.Accept(read,16);
+            feed.Accept(ClaudeHook("PermissionRequest","Read","first"),16.05);
+            check(At(feed,16.1)=="attention","permission interrupts typing");
+            feed.Accept(result,17);
+            check(At(feed,17.1)=="working","successful tool after permission");
+            feed.Accept(ClaudeHook("PreToolUse","AskUserQuestion","ask"),17.15);
+            check(At(feed,17.2)=="attention","user questions do not type");
+            feed.Accept(ClaudeHook("PostToolUse","AskUserQuestion","ask"),17.3);
+            check(At(feed,17.4)!="working","answering is not a tool animation");
+            feed.Accept(read,18);
+            feed.Accept(ClaudeHook("PostToolUseFailure","Read","first"),18.02);
+            check(At(feed,18.03)=="error","Claude tool error wins");
+            feed.Accept(read,19);
+            feed.Accept(ClaudeHook("Interrupt"),19.01);
+            check(At(feed,19.1)==""&&!feed.Accept(result,19.2),"Claude cancellation wins");
+            feed.Accept(ClaudeHook("PreToolUse","Bash"),20);
+            feed.Accept(ClaudeHook("PostToolUse","Bash"),20.02);
+            check(At(feed,20.05)=="working","legacy Claude relay without call ID");
+            feed.Accept(ClaudeHook("Stop"),20.1);
+            check(At(feed,20.5)=="working"&&At(feed,21.1)=="done"&&feed.Turns==1,"one settled Claude stop");
+            feed.Accept(read,22);
+            check(At(feed,212)=="thinking","missing result cannot latch typing forever");
         }
         static Signal Dsh(string state,string tool=""){
             return Signal.Direct("deepseek",state,"dsh-test",tool);

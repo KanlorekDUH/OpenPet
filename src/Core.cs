@@ -48,7 +48,7 @@ namespace OpenPet
     public sealed class Options
     {
         public int Character=0, Size=184, Monitor=0;
-        internal static string[] DefaultCast(){return new[]{"astra6","claude5","gemini4","astra6"};}
+        internal static string[] DefaultCast(){return new[]{"astra6","claude5","gemini4","deepseek41"};}
         public string[] BuiltIns=DefaultCast();
         public string[] Packs=new string[4];
         public bool Headpats=true;
@@ -97,12 +97,12 @@ namespace OpenPet
     internal sealed class Activity
     {
         internal Signal Value, PendingStop;
+        internal HashSet<string> ClaudeTools;
         internal double Time, Until, Thanks, Since, FinishAt, TypingUntil;
         internal string Previous="";
         internal bool ToolExpired(double now){
-            // Harness reports the last outstanding result. A single shell
-            // command can legitimately take much longer than an editor call.
-            return Value.State=="working"&&now-Time>=(Value.Agent=="deepseek"?180:8);
+            // An outstanding shell command can outlast an editor call.
+            return Value.State=="working"&&now-Time>=(Value.ShowQuickTools?180:8);
         }
         internal bool Running {
             get {
@@ -177,12 +177,21 @@ namespace OpenPet
                 old.Until=old.FinishAt+4.4;
                 return true;
             }
+            // Claude reports a result per call, even for simultaneous reads
+            // of the same kind. Harness already joins calls in its observer.
+            var calls=old==null||old.PendingStop!=null||old.ToolExpired(now)?null:old.ClaudeTools;
+            bool afterPermission=false;
             if(s.State=="tool_end"){
-                // Harness joins parallel calls in its observer. Other senders
-                // report individual results, sometimes in a different order.
-                if(old==null||!old.Running||old.PendingStop!=null||
-                   (s.Agent!="deepseek"&&old.Value.State=="working"&&s.Activity!=old.Value.Activity))return false;
+                if(old==null||!old.Running||old.PendingStop!=null)return false;
+                if(s.Call!=null && calls!=null){
+                    if(!calls.Remove(s.Call)||calls.Count!=0)return false;
+                    afterPermission=old.Value.State=="attention";
+                }else if(s.Agent!="deepseek"&&old.Value.State=="working"&&s.Activity!=old.Value.Activity)return false;
             }
+            if(s.State=="working"&&s.Call!=null){
+                if(calls==null||calls.Count>=128)calls=new HashSet<string>();
+                if(!calls.Add(s.Call))return false;
+            }else if(s.State!="attention")calls=null;
             // A tool's category describes its caption, not whether it is work.
             // Harness v1 also sent nameless "working" for denied permissions.
             bool denied=s.Agent=="deepseek"&&s.State=="working"&&s.Activity=="0"&&
@@ -204,13 +213,17 @@ namespace OpenPet
             bool back=s.State=="working"||s.State=="thinking";
             double grace=!back||old==null?0:approved?now+1.05:old.Thanks;
             double ttl=s.State=="error"?4.5:s.State=="attention"?1800:back?900:2.5;
-            // A real Harness tool may finish before the next desktop tick.
-            // Hold three cels across tool/result and step/start, not across
-            // cancellation, an error, a question or a request for permission.
+            // A short call can start and finish between two desktop ticks.
+            // Keep its three cels through the result, never through an error,
+            // a cancellation or a request for input. Claude can report only
+            // the result after a permission prompt, without another start.
             double typing=back&&old!=null?old.TypingUntil:0;
-            if(s.Agent=="deepseek"&&s.State=="working")typing=now+3.0/SpriteSet.Rate;
+            if((s.ShowQuickTools&&s.State=="working")||afterPermission){
+                typing=now+3.0/SpriteSet.Rate;
+                if(s.Agent=="claude")grace=0;
+            }
             sessions[key]=new Activity{Value=s,Time=now,Until=now+ttl,Thanks=grace,
-                Since=same?old.Since:now,Previous=previous,TypingUntil=typing};
+                Since=same?old.Since:now,Previous=previous,TypingUntil=typing,ClaudeTools=calls};
             Last=s;LastAt=now;
             return true;
         }

@@ -22,6 +22,7 @@ namespace OpenPet
             if(PetArt.Slots[slot]!=null)return new HeadArea();
             bool gem=PetArt.BuiltIn(slot)==1;
             int id=PetArt.Character(slot).Select(pose,time,left);
+            if(PetArt.Character(slot) is DeepSeek)return DeepSeekHead(id,pose,time,left,swing);
             if(PetArt.Character(slot) is Claude)return ClaudeHead(id,pose,time,left,swing);
             float x=160,y=gem?61:62,w=37,h=36;
             if(id>=SpriteSet.PatBase){
@@ -59,6 +60,25 @@ namespace OpenPet
                 if(gem&&(id==13||id==52||id==15))y=66;
             }
             return new HeadArea(x,y-SpriteSet.Hop(pose,time),w,h);
+        }
+        static HeadArea DeepSeekHead(int id,string pose,double time,bool left,float swing){
+            if(id>=SpriteSet.PatBase){
+                int f=id-SpriteSet.PatBase;
+                return new HeadArea(159,f==2||f==5?61:53,34,32);
+            }
+            if(id>=16&&id<=20)return new HeadArea(160,129,37,35);
+            if(id==21||id==23)return new HeadArea(160,131,37,35);
+            if(id==24||id==25)return new HeadArea(161,110,39,37);
+            if(id==26||id==27)return new HeadArea(163,130,37,35);
+            if(SpriteSet.Carried(pose)){
+                double a=swing*Math.PI/180;
+                return new HeadArea(SpriteSet.PinX+(float)(33*Math.Sin(a)),
+                    SpriteSet.PinY-(float)(33*Math.Cos(a)),35,33);
+            }
+            if(id>=32&&id<=39)return new HeadArea(left?148:172,53,33,32);
+            if(id>=40&&id<=47)return new HeadArea(160,57,33,32);
+            if(id>=48&&id<=51)return new HeadArea(160,66,33,32);
+            return new HeadArea(159,53-SpriteSet.Hop(pose,time),35,33);
         }
         static HeadArea ClaudeHead(int id,string pose,double time,bool left,float swing){
             // Follow the face rather than the much wider, off-center ponytail.

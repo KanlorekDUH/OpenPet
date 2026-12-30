@@ -10,7 +10,7 @@ if not exist "%CSC%" (
 if not exist "build" mkdir "build"
 setlocal EnableDelayedExpansion
 set "FLAGS=/nologo /optimize+ /codepage:65001 /warn:4 /platform:anycpu /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /win32manifest:src\app.manifest /resource:src\DeepSeek.mjs,DeepSeek.mjs"
-for %%C in (Astra Gemini Claude) do (
+for %%C in (Astra Gemini Claude DeepSeek) do (
   for %%S in (Idle Rest Keys Grip Walk Wall Carry Cheer Pat) do (
     set "FLAGS=!FLAGS! /resource:src\%%C%%S.png,%%C%%S.png"
   )

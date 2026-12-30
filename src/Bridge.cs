@@ -14,7 +14,8 @@ namespace OpenPet
     // Only bounded IDs and enums cross this boundary. No prompts, args, outputs, paths or model responses.
     internal sealed class Signal
     {
-        internal readonly string Agent, Session, State, Activity;
+        internal readonly string Agent, Session, State, Activity, Call;
+        internal bool ShowQuickTools { get { return Agent=="deepseek"||Agent=="claude"; } }
         internal readonly long Stamp;
         internal static readonly string[] Agents = { "codex", "claude", "antigravity", "deepseek" };
         internal static readonly string[] Titles = { "Codex", "Claude Code", "Antigravity", "DeepSeek Harness" };
@@ -37,16 +38,25 @@ namespace OpenPet
                 }
             }
         }
-        internal Signal(string agent,string id,string state,string activity) {
-            Agent=agent; Session=id; State=state; Activity=activity; Stamp=Stopwatch.GetTimestamp();
+        internal Signal(string agent,string id,string state,string activity,string call=null) {
+            Agent=agent; Session=id; State=state; Activity=activity; Call=call; Stamp=Stopwatch.GetTimestamp();
         }
-        internal string Encode() { return Agent+"|"+Session+"|"+State+"|"+Activity; }
+        internal string Encode() { return Agent+"|"+Session+"|"+State+"|"+Activity+(Call==null?"":"|"+Call); }
+        static bool ValidTag(string tag){
+            if(tag.Length!=16)return false;
+            foreach(char c in tag)if(!Uri.IsHexDigit(c))return false;
+            return true;
+        }
         internal static Signal Decode(string text) {
             if (text=="open") return new Signal("ui","","open","0");
             var a=text.Split('|');
-            if (a.Length!=4 || Array.IndexOf(Agents,a[0])<0 || Array.IndexOf(States,a[2])<0 || a[1].Length!=16 || a[3].Length!=1 || a[3][0]<'0' || a[3][0]-'0'>=Work.Length) return null;
-            foreach(char c in a[1]) if(!Uri.IsHexDigit(c)) return null;
-            return new Signal(a[0],a[1],a[2],a[3]);
+            // Older observers send four fields. Only paired Claude tool hooks
+            // may append an opaque correlation token, never the raw tool ID.
+            if (a.Length!=4 && a.Length!=5) return null;
+            if (Array.IndexOf(Agents,a[0])<0 || Array.IndexOf(States,a[2])<0 || !ValidTag(a[1]) ||
+                a[3].Length!=1 || a[3][0]<'0' || a[3][0]-'0'>=Work.Length) return null;
+            if (a.Length==5 && (a[0]!="claude" || (a[2]!="working"&&a[2]!="tool_end") || !ValidTag(a[4]))) return null;
+            return new Signal(a[0],a[1],a[2],a[3],a.Length==5?a[4]:null);
         }
         static string Tag(string id) {
             // Non-persistent correlation token; no session identifier is sent to the desktop.
@@ -121,6 +131,10 @@ namespace OpenPet
                     break;
                 case "SessionEnd": case "Interrupt": state="idle";break;
                 default: return null;
+            }
+            if(agent=="claude"&&(state=="working"||state=="tool_end")){
+                string use=Field(data,"tool_use_id","toolUseId");
+                if(use.Length>0)return new Signal(agent,Tag(sess),state,Tool(name),Tag(use));
             }
             return Direct(agent,state,sess,name);
         }
