@@ -1,4 +1,4 @@
-# OpenPet 0.5.0
+# OpenPet 0.5.1
 
 OpenPet is a Windows desktop companion. Choose **Astra 6**, **Gemini 4**, **Claude 5** or **DeepSeek V4.1**.
 All four type on a laptop during file edits, wave when a coding agent needs you,
@@ -20,17 +20,50 @@ The build uses the C# compiler included with .NET Framework. Only
 installation, right-click the tray icon, choose **Exit OpenPet**, and replace
 the executable in its original folder.
 
+## Automatic Team mode
+
+**Team mode is on by default.** Each running app gets one desktop companion.
+Open DeepSeek Harness and only DeepSeek appears. Start Claude Code as well
+and Claude joins her. Each reacts only to its own agent. Closing one app
+removes just its pet, without moving or interrupting the others.
+
+| Running app | Default character |
+| --- | --- |
+| Codex | Astra 6 |
+| Claude Code | Claude 5 (Opus 5.6) |
+| Antigravity | Gemini 4 |
+| DeepSeek Harness | DeepSeek V4.1 |
+
+Green dots in **Characters** show which apps are running. OpenPet checks
+process names in the current Windows session about once a second. Several
+windows or processes of the same app still count as one. Minimized apps and
+apps still running in the system tray count until you quit them. Generic
+processes like `node.exe` and browser tabs do not count as agent apps.
+
+App detection controls **visibility**. To enable tool, approval and completion
+animations, [connect each agent](#connect-a-coding-agent) separately.
+
+## Start with Windows
+
+Enable **Settings → Start with Windows** to start OpenPet in the notification
+area when you sign in. This is optional and uses `OpenPet.exe --tray`. In Team
+mode, if no supported app is running, no pet or panel appears. OpenPet waits
+in the tray and shows the first pet when its app starts. Click the tray icon
+to open the panel. Turn the same switch off to disable automatic startup.
+
 ## Choose a character
 
 1. Open **Characters** and select a profile, such as **Codex**.
 2. Select a character above the profiles. The choice is saved
-   for that profile. Use **Play animations** to preview the character.
-3. With **Team mode** off, your chosen character responds to every connected
-   agent. Turn it on to assign a different character to each agent.
+   for that profile. **Play animations** previews just that character, even
+   when its app is closed, without creating an extra desktop pet.
+3. Turn **Team mode** off to keep one character on the desktop, even without
+   any running apps. In solo mode she reacts to every connected agent.
 
-On a fresh install, Codex starts with Astra 6, Claude Code with Claude 5,
-Antigravity with Gemini 4 and DeepSeek Harness with DeepSeek V4.1.
-Updating preserves your saved assignments and custom packs.
+Upgrading from a stock 0.4.0 or 0.5.0 profile enables automatic Team mode
+and updates the old DeepSeek placeholder to DeepSeek V4.1. Custom layouts
+and imported packs are preserved. Your subsequent choice of solo or Team
+mode is saved.
 
 To try **DeepSeek V4.1** after updating, select any profile and click her portrait.
 Try **Success** for her signature raised finger or **Headpat** to see her tail wag.
@@ -99,8 +132,7 @@ during naps.
    | DeepSeek Harness | Restart `dsh` to load the local Cordis plugin. |
 
 3. Run a task and check the latest event at the bottom of the panel.
-   By default, one character reacts to all agents. Turn on **Team mode**
-   under **Characters** for a separate character per agent.
+   In Team mode, the reaction belongs to the character on that app's profile.
 
 **Updating from an older release?** If **Agents** shows **Update** next to
 **Claude Code** or **DeepSeek Harness**, use it to point the connection at the
@@ -114,7 +146,8 @@ each connected tool. Closing the panel only hides it.
 
 Run `.\build.cmd test` to build and run the [checks](tests/Checks.cs).
 They use temporary configuration files in `build/` and an isolated event
-channel. No signed-in agents are required.
+channel. The team tests simulate all 16 combinations of open apps, including
+launches, closures and simultaneous events. No signed-in agents are required.
 With Node.js installed, run `node tests/DeepSeek.mjs` to replay Harness events
 without connecting a real account.
 

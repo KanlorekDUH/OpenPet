@@ -283,7 +283,7 @@ namespace OpenPet
             if(!Body.Dragging){
                 if(Math.Abs(p.X-anchor.X)+Math.Abs(p.Y-anchor.Y)<5&&t-downAt<.28)return;
                 pressedHead=false;Pats.Cancel();
-                host.CancelDemo();
+                if(host.Previewing(Assigned,t))host.CancelDemo();
                 Body.Grab(anchor,downAt);
                 Cursor=Cursors.SizeAll;
             }

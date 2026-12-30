@@ -569,6 +569,7 @@ namespace OpenPet {
                 if(!File.Exists(executable)||Directory.Exists(dir))throw new Exception("Expected existing EXE and new folder");
                 Directory.CreateDirectory(dir);
                 Timing(); QuietEvents.Check(Assert); Files(dir);Assets(dir); Pipes(); Layers(); QuietMotion.Check(Assert);
+                TeamChecks.Check(Assert);
                 EdgeTrips.Check(Assert);
                 CharacterProfiles(dir);
                 HeadpatChecks.Check(Assert,dir);

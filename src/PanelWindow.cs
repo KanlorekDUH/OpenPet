@@ -33,6 +33,11 @@ namespace OpenPet
         static Rectangle R(int x,int y,int w,int h){return new Rectangle(x,y,w,h);}
         public PanelWindow(Host app) {
             host=app; opt=app!=null?host.Opt:new Options();
+            view=opt.Character;
+            if(opt.Party&&host!=null&&!host.IsRunning(view)){
+                for(int slot=0;slot<Signal.Agents.Length;slot++)
+                    if(host.IsRunning(slot)){view=slot;break;}
+            }
             DoubleBuffered=true; AutoScaleMode=AutoScaleMode.None;
             StartPosition=FormStartPosition.CenterScreen;
             ShowInTaskbar=true;FormBorderStyle=FormBorderStyle.FixedSingle;
@@ -172,8 +177,10 @@ namespace OpenPet
             var hero=R(32,97,304,326);
             Palette.Scenery(g,hero,theme);
             Outline(hero,Color.FromArgb(100,accent),17,1);
-            var active=host==null||host.Quiet?null:host.Events.Pick(t,opt.Party?i:-1);
-            string pose=host!=null&&host.DemoUntil>t?host.DemoState:active!=null?active.Shown(t):"idle";
+            Activity active;
+            string pose=host==null?"":host.PoseFor(opt.Party?i:-1,t,out active);
+            if(pose=="")pose="idle";
+            if(pose=="climbing"&&host!=null&&host.DemoUntil-t<2.35)pose="ceiling";
             if(lastPreview!=pose){lastPreview=pose;startPose=t;}
             bool canPat=opt.Headpats&&PetArt.Slots[i]==null;
             Palette.Sprite(g,i,pose,t-startPose,34,104,300,false,previewPat,t,canPat);
@@ -181,7 +188,7 @@ namespace OpenPet
                 if(canPat&&click.HasValue&&previewPat.Head.Contains(
                     (click.Value.X-34)*320f/300,(click.Value.Y-104)*320f/300))
                     previewPat.Touch(i,host.Now);
-                else host.Demo("surprised");
+                else host.Demo("surprised",i);
             }))Outline(hero,accent,17,1.5f);
             Palette.Star(g,Color.FromArgb(153,accent),80,182,7);
             Palette.Star(g,Color.FromArgb(211,accent),303,316,10);
@@ -192,11 +199,17 @@ namespace OpenPet
                 PetArt.Slots[i].PoseCount+(PetArt.Slots[i].PoseCount==1?" pose":" poses")+"   /   "+
                 PetArt.Slots[i].AnimationCount+(PetArt.Slots[i].AnimationCount==1?" animation":" animations");
             if(PetArt.Errors[i]!=null)meta="Unable to load artwork. Select the file again.";
+            else if(PetArt.Slots[i]==null&&PetArt.Character(i) is Claude)meta="Opus 5.6   /   "+meta;
             L(meta,361,140,432,25,14,PetArt.Errors[i]==null?accent:Palette.Peach,true,false);
             int stride=(433+8)/PetArt.Ids.Length;
             for(int id=0;id<PetArt.Ids.Length;id++)
                 CharacterCard(i,id,R(363+stride*id,170,stride-8,66));
-            L(opt.Party?"ASSIGN TO AGENT":"PROFILE  /  REACTS TO ALL AGENTS",362,240,429,21,12,dim,true,false);
+            L(opt.Party?"AGENT PROFILES":"PROFILE  /  REACTS TO ALL AGENTS",362,240,429,21,12,dim,true,false);
+            if(opt.Party){
+                int count=host==null?0:host.PetCount;
+                Palette.Dot(g,count>0?mint:dim,711,251,3.5f);
+                L(count+" running",719,240,79,21,12,count>0?mint:dim,true,false);
+            }
             for(int j=0;j<4;j++){
                 int k=j,x=363+j%2*222,y=265+j/2*45;
                 var r=R(x,y,211,39);
@@ -205,7 +218,11 @@ namespace OpenPet
                 var tone=Palette.Accents[j];
                 Box(r,on?Palette.Dark[j]:hit?line:card,10);
                 Outline(r,on?tone:line,10,1.2f);
-                if(on)Palette.Check(g,tone,x+15,y+20);
+                if(opt.Party){
+                    bool live=host!=null&&host.IsRunning(j);
+                    Palette.Dot(g,live?Color.FromArgb(36,mint):dim,x+15,y+20,live?8:4);
+                    Palette.Dot(g,live?mint:on?Palette.Dark[j]:hit?line:card,x+15,y+20,live?4:2.6f);
+                }else if(on)Palette.Check(g,tone,x+15,y+20);
                 else Palette.Dot(g,tone,x+15,y+20,4);
                 string agent=j==3?"DeepSeek":Signal.Titles[j];
                 L(agent,x+25,y,87,39,13,on?white:soft,true,false);
@@ -213,19 +230,22 @@ namespace OpenPet
             }
             Button("Load PNG or pack…",R(363,356,252,42),()=>Import(i),false,false,14);
             Button(PetArt.Slots[i]==null&&PetArt.Errors[i]==null?(host!=null&&host.Showing?"Stop preview":"Play animations"):"Restore built-in",R(627,356,169,42),()=>{
-                if(PetArt.Slots[i]==null&&PetArt.Errors[i]==null)host.Showcase();
+                if(PetArt.Slots[i]==null&&PetArt.Errors[i]==null)host.Showcase(i);
                 else {host.ChooseBuiltIn(i,PetArt.BuiltIn(i));lastPreview="";}
             },false,false,14);
-            L(opt.Party?"Each agent uses the character shown on its card.":"Choose a profile, then pick its character above.",361,401,438,26,13,dim,false,false);
+            string hint=!opt.Party?"Choose a profile, then pick its character above.":
+                host!=null&&host.IsRunning(i)?"Only running apps show a pet. Each reacts to its own agent.":
+                "This app is closed. You can still preview its character here.";
+            L(hint,361,401,438,26,13,dim,false,false);
             L("Try a reaction",31,433,300,30,18,white,true,false);
             if(canPat)Button("Headpat",R(278,430,151,35),()=>previewPat.Touch(i,host.Now),false,previewPat.Active(t),13);
-            Button("Pick up",R(439,430,151,35),()=>host.Demo("dragged"),false,false,13);
-            Button("Climb and hang",R(601,430,195,35),()=>host.Trip(),false,false,13);
+            Button("Pick up",R(439,430,151,35),()=>host.Demo("dragged",i),false,false,13);
+            Button("Climb and hang",R(601,430,195,35),()=>host.Trip(i),false,false,13);
             int bx=32;
             int[] widths={120,99,163,108,97,127};
             for(int j=0;j<Demos.Length;j++){
                 int k=j;
-                Button(DemoLabels[j],R(bx,474,widths[j],42),()=>host.Demo(Demos[k]),false,host!=null&&host.DemoUntil>t&&host.DemoState==Demos[j],14);
+                Button(DemoLabels[j],R(bx,474,widths[j],42),()=>host.Demo(Demos[k],i),false,host!=null&&host.Previewing(i,t)&&host.DemoState==Demos[j],14);
                 bx+=widths[j]+10;
             }
         }
@@ -234,7 +254,7 @@ namespace OpenPet
                 if(dlg.ShowDialog(this)!=DialogResult.OK)return;
                 try {
                     PetArt.Replace(slot,dlg.FileName);opt.Packs[slot]=dlg.FileName;
-                    host.Change(true);host.ShowPets(true);lastPreview="";
+                    host.Change(false);if(!opt.Party)host.ShowPets(true);lastPreview="";
                 } catch(Exception e){MessageBox.Show(this,e.Message,"OpenPet  ·  Could not load file",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
             }
         }
@@ -318,9 +338,10 @@ namespace OpenPet
         void Setting(int i,string title,bool value,Action change,bool saveOptions=true){
             int x=32+(i%2)*389,y=272+i/2*65,width=375;
             Box(R(x,y,width,56),card,12);
-            if(i==6||i==7){
+            if(i>=5){
                 L(title,x+16,y+4,283,25,15,white,true,false);
-                string hint=i==6?"Applies to this session only":
+                string hint=i==5?"Start quietly in the tray at sign-in":
+                i==6?"Applies to this session only":
                 opt.Through?"Turn off click-through to pet on desktop":"Click a built-in character on the head";
                 L(hint,x+16,y+27,286,23,12,soft,false,false);
             }else L(title,x+16,y,283,56,15,white,true,false);
@@ -332,10 +353,11 @@ namespace OpenPet
             Rule(32,540,764);
             bool hide=host!=null&&host.Hidden;
             bool waiting=host==null||host.Events.Last==null;
+            bool empty=opt.Party&&host!=null&&host.PetCount==0;
             bool issue=host!=null&&host.PipeError!="";
             string last=issue?"Event channel unavailable. Restart OpenPet.":host!=null&&host.Quiet?"Agent reactions paused":
-                waiting?"Waiting for agent activity":host.Events.Last.Title+"  ·  "+host.Events.Last.Caption+"  ·  "+Age(host.Now-host.Events.LastAt);
-            Palette.Dot(g,issue?Palette.Peach:mint,40,569,4.3f);
+                empty?"Waiting for an agent app to open":waiting?"Waiting for agent activity":host.Events.Last.Title+"  ·  "+host.Events.Last.Caption+"  ·  "+Age(host.Now-host.Events.LastAt);
+            Palette.Dot(g,issue?Palette.Peach:empty?dim:mint,40,569,4.3f);
             L(last,52,549,436,39,13,soft,false,false);
             Button(hide?"Show on desktop":"Hide from desktop",R(496,552,144,35),()=>host.ShowPets(hide),false,false,13);
             Button(page==0?"Connect agents":"Back to characters",R(652,552,144,35),()=>SwitchTab(page==0?1:0),true,false,13);

@@ -52,15 +52,32 @@ namespace OpenPet
         public string[] BuiltIns=DefaultCast();
         public string[] Packs=new string[4];
         public bool Headpats=true;
-        public bool Party=false, Move=true, Sound=false, Through=false, Top=true, Eco=false;
+        public int TeamVersion=1;
+        public bool Party=true, Move=true, Sound=false, Through=false, Top=true, Eco=false;
         public double Home=0.82;
         public static string PathName {
             get {return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OpenPet","preferences.json");}
         }
+        internal static Options ReadPreferences(string json){
+            var serializer=new JavaScriptSerializer();
+            var saved=serializer.Deserialize<Dictionary<string,object>>(json);
+            var p=serializer.ConvertToType<Options>(saved);
+            // The old fixed team was off by default. Only migrate recognized
+            // stock profiles; leave custom assignments and packs untouched.
+            if(!saved.ContainsKey("TeamVersion") &&
+               (p.Packs==null||!Array.Exists(p.Packs,path=>!String.IsNullOrEmpty(path)))){
+                string cast=String.Join(",",p.BuiltIns??new string[0]);
+                if(cast=="astra6,claude5,gemini4,astra6"||cast=="astra6,claude5,gemini4,deepseek41"){
+                    p.BuiltIns=DefaultCast();
+                    p.Party=true;
+                }
+            }
+            return p;
+        }
         public static Options Load(){
             try {
                 if(File.Exists(PathName)&&new FileInfo(PathName).Length<8192) {
-                    var p=new JavaScriptSerializer().Deserialize<Options>(File.ReadAllText(PathName));
+                    var p=ReadPreferences(File.ReadAllText(PathName));
                     p.Size=Math.Min(320,Math.Max(112,p.Size));
                     p.Monitor=Math.Min(Screen.AllScreens.Length-1,Math.Max(0,p.Monitor));
                     p.Character=Math.Min(PetArt.Names.Length-1,Math.Max(0,p.Character));
@@ -78,14 +95,15 @@ namespace OpenPet
                 if(File.Exists(PathName)) File.Replace(tmp,PathName,null); else File.Move(tmp,PathName);
             } catch(Exception e) {MessageBox.Show("Could not save your settings:\n"+e.Message,"OpenPet");}
         }
+        internal static string StartupCommand(string exe){return "\""+exe+"\" --tray";}
         public static bool AutoStart {
             get {
                 try {using(var k=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
-                    return k!=null && (k.GetValue("OpenPet") as string)=="\""+Application.ExecutablePath+"\" --tray";} catch {return false;}
+                    return k!=null && String.Equals(k.GetValue("OpenPet") as string,StartupCommand(Application.ExecutablePath),StringComparison.OrdinalIgnoreCase);} catch {return false;}
             }
             set {
                 using(var k=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")) {
-                    if(value) k.SetValue("OpenPet","\""+Application.ExecutablePath+"\" --tray"); else k.DeleteValue("OpenPet",false);
+                    if(value) k.SetValue("OpenPet",StartupCommand(Application.ExecutablePath)); else k.DeleteValue("OpenPet",false);
                 }
             }
         }
@@ -130,6 +148,16 @@ namespace OpenPet
         public int Turns;
         internal Signal Last;
         public double LastAt;
+
+        // A newly opened application must not inherit a previous session's
+        // attention prompt, pending celebration or unfinished tool.
+        internal void RetainAgents(int mask){
+            var expired=new List<string>();
+            foreach(var pair in sessions)
+                if((mask&(1<<pair.Value.Value.AgentIndex))==0)expired.Add(pair.Key);
+            foreach(string key in expired)sessions.Remove(key);
+            if(Last!=null&&(mask&(1<<Last.AgentIndex))==0){Last=null;LastAt=0;}
+        }
 
         // A single pet represents all agents; in team mode each one has its
         // own lane. Never replay a superseded celebration when a lane clears.
@@ -269,7 +297,11 @@ namespace OpenPet
         internal PanelWindow Panel;
         readonly Control dispatcher;
         internal bool Interactive {get{return dispatcher!=null;}}
-        double previous, nextUpdate, soundAt;
+        double previous, nextUpdate, nextScan, soundAt;
+        int running;
+        internal int PetCount {get{return pets.Count;}}
+        internal bool IsRunning(int slot){return slot>=0&&(running&(1<<slot))!=0;}
+        internal DesktopPet PetFor(int slot){return pets.Find(p=>p.Assigned==slot);}
         internal bool Quiet;
         ContextMenuStrip flyout;
         internal Host(Options settings) {Opt=settings;}  // noninteractive test fixture, no tray or user settings
@@ -295,27 +327,45 @@ namespace OpenPet
             if(Panel.WindowState==FormWindowState.Minimized) Panel.WindowState=FormWindowState.Normal;
             Panel.Activate();
         }
-        int showcaseIndex=-1;
+        int showcaseIndex=-1,demoSlot=-1;
         readonly string[] showcase={"walking","thinking","working","dragged","attention","grateful","done","error","sleeping","surprised"};
-        internal void CancelDemo(){showcaseIndex=-1;DemoUntil=0;}
-        internal void Trip(){
-            CancelDemo();
-            if(Hidden)ShowPets(true);
-            foreach(var p in pets)p.Body.StartTrip(Now);
+        internal bool Previewing(int slot,double now){
+            return now<DemoUntil&&(!Opt.Party||demoSlot==slot);
         }
-        internal void Showcase(){if(showcaseIndex>=0){showcaseIndex=-1;DemoUntil=0;return;}showcaseIndex=0;DemoState=showcase[0];DemoUntil=Now+2.6;ShowPets(true);}
+        internal void CancelDemo(){showcaseIndex=-1;DemoUntil=0;demoSlot=-1;}
+        internal void Trip(int slot=-1){
+            CancelDemo();
+            if(Opt.Party&&slot>=0&&!IsRunning(slot)){
+                Demo("climbing",slot);return;
+            }
+            if(Hidden)ShowPets(true);
+            foreach(var p in pets)if(slot<0||!Opt.Party||p.Assigned==slot)p.Body.StartTrip(Now);
+        }
+        internal void Showcase(int slot=-1){
+            if(Showing){CancelDemo();return;}
+            Demo(showcase[0],slot);
+            showcaseIndex=0;
+            DemoUntil=Now+2.6;
+        }
         internal bool Showing{get{return showcaseIndex>=0;}}
-        internal void Demo(string state){
+        internal void Demo(string state,int slot=-1){
             showcaseIndex=-1;
+            demoSlot=slot<0?Opt.Character:slot;
             DemoState=state; DemoUntil=Now+(state=="done"?3.8:4.7);
-            if(Hidden) ShowPets(true);
+            if(!Opt.Party&&Hidden)ShowPets(true);
             if(Panel!=null) Panel.Invalidate();
         }
         internal void Receive(Signal s) {
             if(s.State=="open"){if(Hidden)ShowPets(true);Open(0);return;}
             double now=Now;
+            // A tool can run before the first scheduled scan after launch.
+            // A delayed hook by itself must never resurrect a closed agent.
+            if(Opt.Party&&!IsRunning(s.AgentIndex)){
+                if(Interactive)RefreshRunning(now);
+                if(!IsRunning(s.AgentIndex))return;
+            }
             if(!Events.Accept(s,now,Opt.Party))return;
-            CancelDemo();
+            if(!Opt.Party||demoSlot==s.AgentIndex)CancelDemo();
             if(s.State=="attention"||s.State=="error")Notify(s.State,now);
             if(Panel!=null&&Panel.Visible)Panel.Invalidate();
         }
@@ -325,21 +375,62 @@ namespace OpenPet
             if(state=="attention")SystemSounds.Exclamation.Play();else SystemSounds.Asterisk.Play();
         }
         internal void Change(bool rearrange) {
-            Opt.Save();
+            if(Interactive)Opt.Save();
             if(rearrange) ResetPets();else foreach(var p in pets) p.Apply();
             if(Panel!=null) Panel.Invalidate();
         }
-        internal void ResetPets() {
-            foreach(var p in pets) p.Dispose(); pets.Clear();
-            int n=Opt.Party?PetArt.Names.Length:1;
-            for(int i=0;i<n;i++) {
-                var pet=new DesktopPet(this,Opt.Party?i:Opt.Character,Opt.Party?i:-1);
-                pets.Add(pet);
-                if(!Hidden) pet.Show();
+        internal void ClearPets(){
+            foreach(var pet in pets)pet.Dispose();
+            pets.Clear();
+        }
+        void AddPet(int slot){
+            var pet=new DesktopPet(this,slot<0?Opt.Character:slot,slot);
+            pets.Add(pet);
+            if(Interactive&&!Hidden){
+                pet.Show();
+                clock.Interval=30;
             }
+        }
+        internal void ResetPets() {
+            CancelDemo();
+            ClearPets();
+            if(!Opt.Party){running=0;AddPet(-1);return;}
+            int mask=Interactive?RunningApps.Snapshot():running;
+            SyncRunning(mask<0?running:mask);
+            nextScan=Now+1;
+        }
+        void RefreshRunning(double now){
+            nextScan=now+1;
+            int mask=RunningApps.Snapshot();
+            if(mask>=0&&mask!=running)SyncRunning(mask);
+        }
+        // Reconcile by agent, not by position in the list. A client opening or
+        // exiting must not reset a survivor's drag, location or animation.
+        internal void SyncRunning(int mask){
+            if(!Opt.Party||mask<0)return;
+            running=mask;
+            Events.RetainAgents(mask);
+            for(int i=pets.Count-1;i>=0;i--){
+                var pet=pets[i];
+                if(IsRunning(pet.Assigned))continue;
+                if(pet.Assigned==demoSlot)CancelDemo();
+                pets.RemoveAt(i);
+                pet.Dispose();
+            }
+            for(int slot=0;slot<Signal.Agents.Length;slot++)
+                if(IsRunning(slot)&&PetFor(slot)==null)AddPet(slot);
+            if(Panel!=null&&Panel.Visible)Panel.Invalidate();
+        }
+        internal string PoseFor(int slot,double now,out Activity active){
+            active=Quiet?null:Events.Pick(now,slot);
+            if(Previewing(slot,now))return DemoState;
+            if(active==null)return "";
+            string state=active.Shown(now);
+            return state=="attention"&&now-active.Time>30?"attention_urgent":state;
         }
         void Step(object sender,EventArgs args){
             double now=Now,delta=Math.Min(.09,Math.Max(0,now-previous)); previous=now;
+            if(Opt.Party&&now>=nextScan)RefreshRunning(now);
             if(Events.Advance(now))Notify("done",now);
             if(showcaseIndex>=0&&now>=DemoUntil){
                 if(++showcaseIndex>=showcase.Length)showcaseIndex=-1;
@@ -348,27 +439,32 @@ namespace OpenPet
             int period=128;
             if(!Hidden) {
                 foreach(var p in pets) {
-                    Activity a=Quiet?null:Events.Pick(now,p.Assigned);
-                    string state=now<DemoUntil?DemoState:a==null?"":a.Shown(now);
-                    if(a!=null && now>=DemoUntil && state=="attention" && now-a.Time>30) state="attention_urgent";
+                    Activity a;
+                    string state=PoseFor(p.Assigned,now,out a);
                     p.Frame(now,delta,state,a);
                     period=Math.Min(period,p.Period);
                 }
             }
             if(Opt.Eco) period=Math.Max(period,67);
             if(Hidden) period=200;
+            if(pets.Count==0&&!Showing) period=1000;
             if(clock.Interval!=period)clock.Interval=period;
             if(now>=nextUpdate) {
                 nextUpdate=now+1;
-                tray.Text=Hidden?"OpenPet  ·  Hidden":Quiet?"OpenPet  ·  Paused":"OpenPet";
+                tray.Text=Hidden?"OpenPet  ·  Hidden":Quiet?"OpenPet  ·  Paused":
+                    Opt.Party&&pets.Count==0?"OpenPet  ·  Waiting for apps":"OpenPet";
                 if(Panel!=null && Panel.Visible) Panel.Invalidate();
             }
         }
-        internal void ShowPets(bool show){Hidden=!show;foreach(var p in pets)if(show)p.Show();else p.Hide();if(Panel!=null) Panel.Invalidate();}
+        internal void ShowPets(bool show){
+            Hidden=!show;
+            if(Interactive)foreach(var p in pets)if(show)p.Show();else p.Hide();
+            if(Panel!=null)Panel.Invalidate();
+        }
         internal void ChooseBuiltIn(int slot,int id){
             CancelDemo();
             PetArt.Select(Opt,slot,id);
-            Change(false);ShowPets(true);
+            Change(false);if(!Opt.Party)ShowPets(true);
         }
         internal void Choose(int n) {CancelDemo();Opt.Character=n;Opt.Party=false;Change(true);ShowPets(true);}
         internal void Menu(){
@@ -378,11 +474,11 @@ namespace OpenPet
             item("Open panel",()=>Open(0),false);
             item("Connect agents…",()=>Open(1),false);
             m.Items.Add(new ToolStripSeparator());
-            for(int i=0;i<PetArt.Names.Length;i++){int n=i;item(Signal.Titles[n]+"   ·   "+PetArt.Names[n].Replace("&","&&"),()=>Choose(n),!Opt.Party && n==Opt.Character);}
+            for(int i=0;i<PetArt.Names.Length;i++){int n=i;item((Opt.Party?"Solo: ":"")+Signal.Titles[n]+"   ·   "+PetArt.Names[n].Replace("&","&&"),()=>Choose(n),!Opt.Party && n==Opt.Character);}
             item("Team mode",()=>{Opt.Party=!Opt.Party;Change(true);ShowPets(true);},Opt.Party);
             m.Items.Add(new ToolStripSeparator());
             item("Roam and climb",()=>{Opt.Move=!Opt.Move;Change(false);},Opt.Move);
-            item("Climb and hang",Trip,false);
+            item("Climb and hang",()=>Trip(),false);
             item("Click through pets",()=>{Opt.Through=!Opt.Through;Change(false);},Opt.Through);
             item("Pause reactions",()=>Quiet=!Quiet,Quiet);
             item(Hidden?"Show pets":"Hide pets",()=>ShowPets(Hidden),false);
@@ -397,10 +493,8 @@ namespace OpenPet
         internal void PetClick(Activity active) {
             // Never send keys or responses. A unique visible client window is the only focus target.
             if(active!=null) {
-                string app=new[]{"Codex","Claude","Antigravity","dsh"}[active.Value.AgentIndex];
-                var windows=new HashSet<IntPtr>();
-                foreach(var p in Process.GetProcessesByName(app)) using(p) {try{if(p.MainWindowHandle!=IntPtr.Zero)windows.Add(p.MainWindowHandle);} catch{}}
-                if(windows.Count==1) foreach(IntPtr w in windows) {
+                IntPtr w;
+                if(RunningApps.Scan(active.Value.AgentIndex,out w)>=0 && w!=IntPtr.Zero){
                     if(IsIconic(w)) ShowWindowAsync(w,9);
                     if(SetForegroundWindow(w)) return;
                 }
@@ -413,7 +507,7 @@ namespace OpenPet
             tray.Visible=false;tray.Dispose();
             if(flyout!=null)flyout.Dispose();
             if(Panel!=null)Panel.Dispose();
-            foreach(var p in pets) p.Dispose();
+            ClearPets();
             PetArt.Free();dispatcher.Dispose();
             base.ExitThreadCore();
         }
